@@ -1,9 +1,54 @@
+const pool = require('../config/db');
 const {
   DAY_NAMES,
   parseTimeToMinutes,
   updateWorkingHours,
   setEmergencyLeave,
 } = require('../services/scheduleService');
+
+/**
+ * GET /api/technicians
+ * Lists verified and active technicians with optional area and service filters.
+ */
+async function listTechnicians(req, res) {
+  try {
+    const { area, service } = req.query || {};
+    const conditions = ['tp.is_verified = true', 'u.is_active = true'];
+    const params = [];
+
+    if (typeof area === 'string' && area.trim()) {
+      params.push(area.trim());
+      conditions.push(`LOWER(tp.operating_area) = LOWER($${params.length})`);
+    }
+
+    if (typeof service === 'string' && service.trim()) {
+      params.push(JSON.stringify([service.trim()]));
+      conditions.push(`tp.skills @> $${params.length}::jsonb`);
+    }
+
+    const sql = `
+      SELECT
+        tp.tech_id,
+        u.full_name,
+        tp.operating_area,
+        tp.skills,
+        tp.is_verified,
+        tp.rating_avg,
+        tp.working_hours,
+        tp.emergency_leave
+      FROM technician_profiles tp
+      JOIN users u ON u.user_id = tp.tech_id
+      WHERE ${conditions.join(' AND ')}
+      ORDER BY tp.rating_avg DESC, u.full_name ASC
+    `;
+
+    const { rows } = await pool.query(sql, params);
+    return res.status(200).json({ technicians: rows });
+  } catch (err) {
+    console.error('List technicians error:', err);
+    return res.status(500).json({ error: 'Internal server error' });
+  }
+}
 
 /**
  * POST /api/technicians/schedule
@@ -87,6 +132,7 @@ async function toggleEmergencyLeave(req, res) {
 }
 
 module.exports = {
+  listTechnicians,
   updateSchedule,
   toggleEmergencyLeave,
 };
