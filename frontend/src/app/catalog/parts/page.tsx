@@ -38,30 +38,42 @@ function CatalogPartsContent() {
   const [error, setError] = useState<string | null>(null);
   const [selectingPartId, setSelectingPartId] = useState<string | null>(null);
 
-  const loadParts = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const params = new URLSearchParams();
-      if (category) params.set('category', category);
-      if (brand.trim()) params.set('brand', brand.trim());
-      if (search.trim()) params.set('search', search.trim());
-      if (maxPrice.trim()) params.set('maxPrice', maxPrice.trim());
+  const loadParts = useCallback(
+    async (signal?: AbortSignal) => {
+      setLoading(true);
+      setError(null);
+      try {
+        const params = new URLSearchParams();
+        if (category) params.set('category', category);
+        if (brand.trim()) params.set('brand', brand.trim());
+        if (search.trim()) params.set('search', search.trim());
+        if (maxPrice.trim()) params.set('maxPrice', maxPrice.trim());
 
-      const qs = params.toString();
-      const data = await apiFetch<{ parts: InventoryPart[] }>(
-        `/api/inventory/parts${qs ? `?${qs}` : ''}`
-      );
-      setParts(Array.isArray(data.parts) ? data.parts : []);
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Failed to load parts catalog.');
-    } finally {
-      setLoading(false);
-    }
-  }, [category, brand, search, maxPrice]);
+        const qs = params.toString();
+        const data = await apiFetch<{ parts: InventoryPart[] }>(
+          `/api/inventory/parts${qs ? `?${qs}` : ''}`,
+          { signal }
+        );
+        if (signal?.aborted) return;
+        setParts(Array.isArray(data.parts) ? data.parts : []);
+      } catch (err) {
+        if (signal?.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
+          return;
+        }
+        setError(err instanceof ApiError ? err.message : 'Failed to load parts catalog.');
+      } finally {
+        if (!signal?.aborted) {
+          setLoading(false);
+        }
+      }
+    },
+    [category, brand, search, maxPrice]
+  );
 
   useEffect(() => {
-    void loadParts();
+    const controller = new AbortController();
+    void loadParts(controller.signal);
+    return () => controller.abort();
   }, [loadParts]);
 
   const handleSelectReplacement = async (part: InventoryPart) => {
@@ -105,7 +117,7 @@ function CatalogPartsContent() {
           </div>
           <Link
             href={`/bookings/${bookingId}/quotation`}
-            className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-semibold text-[#1E40AF] hover:underline"
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-md text-xs font-semibold text-[#1E40AF] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1E40AF]"
           >
             <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Back to Quotation</span>
@@ -127,7 +139,7 @@ function CatalogPartsContent() {
           <button
             type="button"
             onClick={() => void loadParts()}
-            className="inline-flex cursor-pointer items-center gap-1.5 self-start rounded-md border border-[#BFDBFE] bg-white px-3.5 py-2 text-sm font-medium text-[#1E40AF] transition-colors duration-150 hover:bg-[#EFF6FF]"
+            className="inline-flex cursor-pointer items-center gap-1.5 self-start rounded-md border border-[#BFDBFE] bg-white px-3.5 py-2 text-sm font-medium text-[#1E40AF] transition-colors duration-150 hover:bg-[#EFF6FF] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1E40AF]"
           >
             <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
             <span>Refresh</span>

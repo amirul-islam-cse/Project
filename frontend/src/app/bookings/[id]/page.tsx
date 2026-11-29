@@ -75,6 +75,7 @@ export default function BookingTrackerPage() {
   const [availableTechs, setAvailableTechs] = useState<Technician[]>([]);
   const [loadingTechs, setLoadingTechs] = useState(false);
   const [reassigning, setReassigning] = useState(false);
+  const [reassignModalError, setReassignModalError] = useState<string | null>(null);
 
   // Payment state
   const [paying, setPaying] = useState(false);
@@ -86,6 +87,7 @@ export default function BookingTrackerPage() {
   const [comment, setComment] = useState('');
   const [submittingReview, setSubmittingReview] = useState(false);
   const [reviewSubmitted, setReviewSubmitted] = useState(false);
+  const [reviewModalError, setReviewModalError] = useState<string | null>(null);
 
   const fetchBooking = useCallback(
     async (silent = false) => {
@@ -108,16 +110,23 @@ export default function BookingTrackerPage() {
 
   useEffect(() => {
     void fetchBooking(false);
+  }, [fetchBooking]);
+
+  const isTerminalStatus = booking?.status === 'paid' || booking?.status === 'cancelled';
+
+  useEffect(() => {
+    if (isTerminalStatus) return;
     const interval = setInterval(() => {
       void fetchBooking(true);
     }, 5000);
     return () => clearInterval(interval);
-  }, [fetchBooking]);
+  }, [fetchBooking, isTerminalStatus]);
 
   const openPickTechnicianModal = async () => {
     if (!booking) return;
     setReassignModalOpen(true);
     setLoadingTechs(true);
+    setReassignModalError(null);
     setActionError(null);
     try {
       const data = await apiFetch<{ technicians: Technician[] }>(
@@ -128,7 +137,7 @@ export default function BookingTrackerPage() {
       );
       setAvailableTechs(filtered);
     } catch (err) {
-      setActionError(err instanceof ApiError ? err.message : 'Failed to load technicians.');
+      setReassignModalError(err instanceof ApiError ? err.message : 'Failed to load technicians.');
     } finally {
       setLoadingTechs(false);
     }
@@ -137,6 +146,7 @@ export default function BookingTrackerPage() {
   const handleReassignToTech = async (newTechId: string) => {
     if (!booking) return;
     setReassigning(true);
+    setReassignModalError(null);
     setActionError(null);
     setActionMessage(null);
     try {
@@ -151,7 +161,9 @@ export default function BookingTrackerPage() {
       setReassignModalOpen(false);
       setActionMessage('Booking reassigned to your newly selected technician.');
     } catch (err) {
-      setActionError(err instanceof ApiError ? err.message : 'Could not reassign technician.');
+      setReassignModalError(
+        err instanceof ApiError ? err.message : 'Could not reassign technician.'
+      );
     } finally {
       setReassigning(false);
     }
@@ -207,6 +219,7 @@ export default function BookingTrackerPage() {
     e.preventDefault();
     if (!booking) return;
     setSubmittingReview(true);
+    setReviewModalError(null);
     setActionError(null);
     try {
       await apiFetch(`/api/bookings/${booking.booking_id}/review`, {
@@ -217,7 +230,7 @@ export default function BookingTrackerPage() {
       setReviewModalOpen(false);
       setActionMessage('Thank you! Your review has been recorded.');
     } catch (err) {
-      setActionError(err instanceof ApiError ? err.message : 'Could not submit review.');
+      setReviewModalError(err instanceof ApiError ? err.message : 'Could not submit review.');
     } finally {
       setSubmittingReview(false);
     }
@@ -434,8 +447,23 @@ export default function BookingTrackerPage() {
 
       {/* Completion OTP + Payment + Review Grid */}
       <div className="mt-6 grid gap-6 lg:grid-cols-2">
+        {/* Disputed / Locked Banner */}
+        {booking.status === 'disputed' && (
+          <section className="rounded-xl border border-red-200 bg-red-50 p-6">
+            <div className="flex items-center gap-2 text-[#DC2626]">
+              <AlertTriangle className="h-5 w-5" aria-hidden="true" />
+              <h2 className="text-lg font-bold">Booking Locked for Admin Review</h2>
+            </div>
+            <p className="mt-2 text-sm text-[#991B1B]">
+              This booking has been locked after exceeding the maximum OTP verification attempts or being flagged for dispute. Our Admin team is reviewing the audit log and will contact you shortly.
+            </p>
+          </section>
+        )}
+
         {/* Completion OTP Card */}
-        {booking.completion_otp && booking.status !== 'cancelled' && (
+        {booking.completion_otp &&
+          booking.status !== 'cancelled' &&
+          booking.status !== 'disputed' && (
           <section className="rounded-xl border border-[#BFDBFE] bg-white p-6">
             <div className="flex items-center gap-2 text-[#1E40AF]">
               <KeyRound className="h-5 w-5" aria-hidden="true" />
@@ -479,8 +507,11 @@ export default function BookingTrackerPage() {
                 {!reviewSubmitted && (
                   <button
                     type="button"
-                    onClick={() => setReviewModalOpen(true)}
-                    className="cursor-pointer rounded-md bg-[#1E40AF] px-3 py-1.5 text-xs font-semibold text-white transition-colors duration-150 hover:bg-[#1E3A8A]"
+                    onClick={() => {
+                      setReviewModalError(null);
+                      setReviewModalOpen(true);
+                    }}
+                    className="cursor-pointer rounded-md bg-[#1E40AF] px-3 py-1.5 text-xs font-semibold text-white transition-colors duration-150 hover:bg-[#1E3A8A] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1E40AF]"
                   >
                     Leave a Review
                   </button>
@@ -568,11 +599,21 @@ export default function BookingTrackerPage() {
                 type="button"
                 onClick={() => setReassignModalOpen(false)}
                 aria-label="Close modal"
-                className="cursor-pointer rounded-md p-1 text-[#475569] hover:bg-[#EFF6FF]"
+                className="cursor-pointer rounded-md p-1 text-[#475569] hover:bg-[#EFF6FF] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1E40AF]"
               >
                 <X className="h-5 w-5" aria-hidden="true" />
               </button>
             </div>
+
+            {reassignModalError && (
+              <div
+                role="alert"
+                className="mt-4 flex items-center gap-2 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-[#DC2626]"
+              >
+                <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>{reassignModalError}</span>
+              </div>
+            )}
 
             {loadingTechs ? (
               <p className="mt-4 text-sm text-[#475569]">Loading available technicians...</p>
@@ -597,7 +638,7 @@ export default function BookingTrackerPage() {
                       type="button"
                       disabled={reassigning}
                       onClick={() => void handleReassignToTech(t.tech_id)}
-                      className="cursor-pointer rounded-md bg-[#EA580C] px-3.5 py-2 text-xs font-semibold text-white transition-colors duration-150 hover:bg-[#C2410C] disabled:opacity-50"
+                      className="cursor-pointer rounded-md bg-[#EA580C] px-3.5 py-2 text-xs font-semibold text-white transition-colors duration-150 hover:bg-[#C2410C] disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1E40AF]"
                     >
                       Assign
                     </button>
@@ -629,11 +670,21 @@ export default function BookingTrackerPage() {
                 type="button"
                 onClick={() => setReviewModalOpen(false)}
                 aria-label="Close review modal"
-                className="cursor-pointer rounded-md p-1 text-[#475569] hover:bg-[#EFF6FF]"
+                className="cursor-pointer rounded-md p-1 text-[#475569] hover:bg-[#EFF6FF] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1E40AF]"
               >
                 <X className="h-5 w-5" aria-hidden="true" />
               </button>
             </div>
+
+            {reviewModalError && (
+              <div
+                role="alert"
+                className="mt-4 flex items-center gap-2 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-[#DC2626]"
+              >
+                <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>{reviewModalError}</span>
+              </div>
+            )}
 
             <div className="mt-4">
               <span className="text-sm font-semibold text-[#1E3A8A]">Star Rating</span>
@@ -677,14 +728,14 @@ export default function BookingTrackerPage() {
               <button
                 type="button"
                 onClick={() => setReviewModalOpen(false)}
-                className="cursor-pointer rounded-md border border-[#BFDBFE] bg-white px-4 py-2 text-sm font-medium text-[#475569] hover:bg-[#EFF6FF]"
+                className="cursor-pointer rounded-md border border-[#BFDBFE] bg-white px-4 py-2 text-sm font-medium text-[#475569] hover:bg-[#EFF6FF] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1E40AF]"
               >
                 Skip
               </button>
               <button
                 type="submit"
                 disabled={submittingReview}
-                className="cursor-pointer rounded-md bg-[#EA580C] px-5 py-2 text-sm font-semibold text-white transition-colors duration-150 hover:bg-[#C2410C] disabled:opacity-50"
+                className="cursor-pointer rounded-md bg-[#EA580C] px-5 py-2 text-sm font-semibold text-white transition-colors duration-150 hover:bg-[#C2410C] disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1E40AF]"
               >
                 {submittingReview ? 'Submitting...' : 'Submit Review'}
               </button>
