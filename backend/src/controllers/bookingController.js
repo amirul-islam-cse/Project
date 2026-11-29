@@ -1,6 +1,11 @@
 const crypto = require('crypto');
 const pool = require('../config/db');
 const { isSlotAvailable } = require('../services/scheduleService');
+const {
+  submitQuotation,
+  customizeQuotation,
+  advanceTechnicianStatus,
+} = require('../services/quotationService');
 
 const REQUIRED_BOOKING_FIELDS = [
   'tech_id',
@@ -204,9 +209,77 @@ async function reassignBooking(req, res) {
   }
 }
 
+function handleServiceError(res, err, label) {
+  if (err && err.statusCode) {
+    return res.status(err.statusCode).json({ error: err.message });
+  }
+  console.error(`${label}:`, err);
+  return res.status(500).json({ error: 'Internal server error' });
+}
+
+/**
+ * POST /api/bookings/:id/quotation
+ * Submits an itemized quotation for the assigned booking.
+ */
+async function createQuotation(req, res) {
+  try {
+    const { service_fee, procurement_fee, parts } = req.body || {};
+    const booking = await submitQuotation({
+      bookingId: req.params.id,
+      techId: req.user.user_id,
+      serviceFee: service_fee,
+      procurementFee: procurement_fee,
+      parts,
+    });
+    return res.status(200).json({ booking: sanitizeBookingForUser(booking, req.user) });
+  } catch (err) {
+    return handleServiceError(res, err, 'Create quotation error');
+  }
+}
+
+/**
+ * PATCH /api/bookings/:id/quotation/customize
+ * Allows the owning customer to swap/remove parts and approve a pending quotation.
+ */
+async function customizeBookingQuotation(req, res) {
+  try {
+    const { parts, approve } = req.body || {};
+    const booking = await customizeQuotation({
+      bookingId: req.params.id,
+      customerId: req.user.user_id,
+      parts,
+      approve,
+    });
+    return res.status(200).json({ booking: sanitizeBookingForUser(booking, req.user) });
+  } catch (err) {
+    return handleServiceError(res, err, 'Customize quotation error');
+  }
+}
+
+/**
+ * PATCH /api/bookings/:id/status
+ * Advances an assigned booking through technician operational statuses.
+ */
+async function updateBookingStatus(req, res) {
+  try {
+    const { status } = req.body || {};
+    const booking = await advanceTechnicianStatus({
+      bookingId: req.params.id,
+      techId: req.user.user_id,
+      nextStatus: status,
+    });
+    return res.status(200).json({ booking: sanitizeBookingForUser(booking, req.user) });
+  } catch (err) {
+    return handleServiceError(res, err, 'Update booking status error');
+  }
+}
+
 module.exports = {
   listBookings,
   getBookingById,
   createBooking,
   reassignBooking,
+  createQuotation,
+  customizeBookingQuotation,
+  updateBookingStatus,
 };
