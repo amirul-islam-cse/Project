@@ -1,0 +1,25 @@
+/* Design Tokens - FixitNow */
+:root {
+  --color-primary: #1E40AF;
+  --color-on-primary: #FFFFFF;
+  --color-secondary: #3B82F6;
+  --color-on-secondary: #FFFFFF;
+  --color-accent: #EA580C;
+  --color-on-accent: #FFFFFF;
+  --color-background: #EFF6FF;
+  --color-foreground: #1E3A8A;
+  --color-card: #FFFFFF;
+  --color-card-foreground: #1E3A8A;
+  --color-muted: #E9EEF6;
+  --color-muted-foreground: #475569;
+  --color-border: #BFDBFE;
+  --color-destructive: #DC2626;
+  --color-on-destructive: #FFFFFF;
+  --color-success: #16A34A;
+  --color-warning: #D97706;
+  --color-ring: #1E40AF;
+
+  --font-heading: 'Inter', sans-serif;
+  --font-body: 'Inter', sans-serif;
+  --font-mono: 'JetBrains Mono', monospace;
+}
