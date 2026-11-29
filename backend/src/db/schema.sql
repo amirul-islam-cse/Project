@@ -90,6 +90,11 @@ CREATE TABLE IF NOT EXISTS bookings (
     created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
+CREATE UNIQUE INDEX IF NOT EXISTS idx_bookings_unique_active_slot
+    ON bookings (tech_id, scheduled_slot)
+    WHERE tech_id IS NOT NULL
+      AND status NOT IN ('cancelled', 'emergency_reschedule', 'admin_queue', 'paid', 'disputed');
+
 CREATE TABLE IF NOT EXISTS invoices (
     invoice_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     booking_id UUID UNIQUE NOT NULL REFERENCES bookings(booking_id),

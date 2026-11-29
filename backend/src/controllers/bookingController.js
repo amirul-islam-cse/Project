@@ -123,6 +123,9 @@ async function createBooking(req, res) {
 
     return res.status(201).json({ booking: rows[0] });
   } catch (err) {
+    if (err && err.code === '23505') {
+      return res.status(409).json({ error: 'Slot is not available' });
+    }
     console.error('Create booking error:', err);
     return res.status(500).json({ error: 'Internal server error' });
   }
@@ -159,10 +162,13 @@ async function reassignBooking(req, res) {
       const { rows } = await pool.query(
         `UPDATE bookings
          SET status = 'admin_queue', tech_id = NULL
-         WHERE booking_id = $1
+         WHERE booking_id = $1 AND status = 'emergency_reschedule'
          RETURNING *`,
         [req.params.id]
       );
+      if (rows.length === 0) {
+        return res.status(409).json({ error: 'Booking status changed concurrently' });
+      }
       return res.status(200).json({ booking: rows[0] });
     }
 
@@ -179,13 +185,20 @@ async function reassignBooking(req, res) {
     const { rows } = await pool.query(
       `UPDATE bookings
        SET tech_id = $1, status = 'assigned'
-       WHERE booking_id = $2
+       WHERE booking_id = $2 AND status = 'emergency_reschedule'
        RETURNING *`,
       [trimmedTechId, req.params.id]
     );
 
+    if (rows.length === 0) {
+      return res.status(409).json({ error: 'Booking status changed concurrently' });
+    }
+
     return res.status(200).json({ booking: rows[0] });
   } catch (err) {
+    if (err && err.code === '23505') {
+      return res.status(409).json({ error: 'Slot is not available' });
+    }
     console.error('Reassign booking error:', err);
     return res.status(500).json({ error: 'Internal server error' });
   }

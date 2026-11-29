@@ -132,6 +132,22 @@ describe('Customer Discovery, Direct Booking & Emergency Reassignment', () => {
       expect(pool.query).not.toHaveBeenCalled();
     });
 
+    test('returns 409 Conflict when database raises 23505 unique violation', async () => {
+      const customerToken = signToken({ user_id: 'cust-uuid-1', role: 'customer' });
+      isSlotAvailable.mockResolvedValueOnce(true);
+      const pgErr = new Error('duplicate key value violates unique constraint');
+      pgErr.code = '23505';
+      pool.query.mockRejectedValueOnce(pgErr);
+
+      const res = await request(app)
+        .post('/api/bookings')
+        .set('Authorization', `Bearer ${customerToken}`)
+        .send(validPayload);
+
+      expect(res.statusCode).toBe(409);
+      expect(res.body.error).toBe('Slot is not available');
+    });
+
     test('returns 400 when required fields are missing', async () => {
       const customerToken = signToken({ user_id: 'cust-uuid-1', role: 'customer' });
 
@@ -350,6 +366,21 @@ describe('Customer Discovery, Direct Booking & Emergency Reassignment', () => {
         .send({ mode: 'admin_queue' });
 
       expect(res.statusCode).toBe(403);
+    });
+
+    test('returns 409 Conflict when concurrent status change causes 0-row update', async () => {
+      const customerToken = signToken({ user_id: 'cust-uuid-1', role: 'customer' });
+      pool.query.mockResolvedValueOnce({ rows: [{ ...emergencyBooking }] });
+      isSlotAvailable.mockResolvedValueOnce(true);
+      pool.query.mockResolvedValueOnce({ rows: [] });
+
+      const res = await request(app)
+        .patch('/api/bookings/booking-uuid-1/reassign')
+        .set('Authorization', `Bearer ${customerToken}`)
+        .send({ new_tech_id: 'tech-uuid-2' });
+
+      expect(res.statusCode).toBe(409);
+      expect(res.body.error).toBe('Booking status changed concurrently');
     });
   });
 });
