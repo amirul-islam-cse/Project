@@ -1,8 +1,8 @@
 const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
 const pool = require('../config/db');
+const { JWT_SECRET } = require('../config/env');
 
-const JWT_SECRET = process.env.JWT_SECRET || 'dev-secret-key';
 const SALT_ROUNDS = 10;
 const PUBLIC_ROLES = ['customer', 'technician'];
 
@@ -26,43 +26,55 @@ function formatUserResponse(user) {
  * Rejects privileged roles (`admin`, `inventory_manager`) with 403.
  */
 async function register(req, res) {
-  const {
-    full_name,
-    email,
-    phone,
-    password,
-    role = 'customer',
-    operating_area,
-    skills = [],
-    nid_number = null,
-  } = req.body;
-
-  if (!PUBLIC_ROLES.includes(role)) {
-    return res.status(403).json({
-      error: 'Forbidden: public registration is restricted to customer or technician roles',
-    });
-  }
-
-  if (!full_name || !email || !phone || !password) {
-    return res.status(400).json({
-      error: 'full_name, email, phone, and password are required',
-    });
-  }
-
-  if (role === 'technician' && !operating_area) {
-    return res.status(400).json({
-      error: 'operating_area is required for technician registration',
-    });
-  }
-
   try {
+    const {
+      full_name,
+      email,
+      phone,
+      password,
+      role = 'customer',
+      operating_area,
+      skills = [],
+      nid_number = null,
+    } = req.body || {};
+
+    if (!PUBLIC_ROLES.includes(role)) {
+      return res.status(403).json({
+        error: 'Forbidden: public registration is restricted to customer or technician roles',
+      });
+    }
+
+    if (
+      typeof full_name !== 'string' ||
+      typeof email !== 'string' ||
+      typeof phone !== 'string' ||
+      typeof password !== 'string' ||
+      !full_name.trim() ||
+      !email.trim() ||
+      !phone.trim() ||
+      !password
+    ) {
+      return res.status(400).json({
+        error: 'full_name, email, phone, and password are required',
+      });
+    }
+
+    if (role === 'technician' && (typeof operating_area !== 'string' || !operating_area.trim())) {
+      return res.status(400).json({
+        error: 'operating_area is required for technician registration',
+      });
+    }
+
+    const normalizedEmail = email.trim().toLowerCase();
+    const normalizedSkills = Array.isArray(skills) ? skills : [];
     const passwordHash = await bcrypt.hash(password, SALT_ROUNDS);
+
     const insertUserSql = `
       INSERT INTO users (full_name, email, phone, password_hash, role)
       VALUES ($1, $2, $3, $4, $5)
       RETURNING user_id, full_name, email, role
     `;
-    const userParams = [full_name, email, phone, passwordHash, role];
+    const userParams = [full_name.trim(), normalizedEmail, phone.trim(), passwordHash, role];
 
     let createdUser;
 
@@ -79,14 +91,18 @@ async function register(req, res) {
         `;
         await client.query(insertTechSql, [
           createdUser.user_id,
-          operating_area,
-          JSON.stringify(skills),
+          operating_area.trim(),
+          JSON.stringify(normalizedSkills),
           nid_number,
         ]);
 
         await client.query('COMMIT');
       } catch (txErr) {
-        await client.query('ROLLBACK');
+        try {
+          await client.query('ROLLBACK');
+        } catch (_) {
+          // Ignore rollback failure so the original transaction error propagates
+        }
         throw txErr;
       } finally {
         client.release();
@@ -113,16 +129,17 @@ async function register(req, res) {
  * Authenticates a user with email and password and returns a signed JWT.
  */
 async function login(req, res) {
-  const { email, password } = req.body;
-
-  if (!email || !password) {
-    return res.status(400).json({ error: 'email and password are required' });
-  }
-
   try {
+    const { email, password } = req.body || {};
+
+    if (typeof email !== 'string' || typeof password !== 'string' || !email.trim() || !password) {
+      return res.status(400).json({ error: 'email and password are required' });
+    }
+
+    const normalizedEmail = email.trim().toLowerCase();
     const result = await pool.query(
       'SELECT user_id, full_name, email, password_hash, role, is_active FROM users WHERE email = $1',
-      [email]
+      [normalizedEmail]
     );
 
     if (result.rows.length === 0) {
@@ -130,13 +147,13 @@ async function login(req, res) {
     }
 
     const user = result.rows[0];
-    if (user.is_active !== true) {
-      return res.status(403).json({ error: 'Account is deactivated' });
-    }
-
     const isPasswordValid = await bcrypt.compare(password, user.password_hash);
     if (!isPasswordValid) {
       return res.status(401).json({ error: 'Invalid email or password' });
+    }
+
+    if (user.is_active !== true) {
+      return res.status(403).json({ error: 'Account is deactivated' });
     }
 
     const token = signToken(user);

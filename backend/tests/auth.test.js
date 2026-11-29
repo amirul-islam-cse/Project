@@ -10,8 +10,7 @@ jest.mock('../src/config/db', () => ({
 const pool = require('../src/config/db');
 const app = require('../src/app');
 const { authenticateJWT, authorizeRoles } = require('../src/middleware/auth');
-
-const JWT_SECRET = process.env.JWT_SECRET || 'dev-secret-key';
+const { JWT_SECRET } = require('../src/config/env');
 
 describe('Auth & RBAC API', () => {
   beforeEach(() => {
@@ -123,6 +122,27 @@ describe('Auth & RBAC API', () => {
       expect(res.statusCode).toBe(403);
       expect(pool.query).not.toHaveBeenCalled();
     });
+
+    test('returns 400 when request body is missing or empty', async () => {
+      const res = await request(app).post('/api/auth/register');
+      expect(res.statusCode).toBe(400);
+      expect(pool.query).not.toHaveBeenCalled();
+    });
+
+    test('returns 409 on duplicate email or phone (23505)', async () => {
+      const dupErr = new Error('duplicate key value violates unique constraint');
+      dupErr.code = '23505';
+      pool.query.mockRejectedValueOnce(dupErr);
+
+      const res = await request(app).post('/api/auth/register').send({
+        full_name: 'Alice Customer',
+        email: 'alice@example.com',
+        phone: '01700000001',
+        password: 'Password123!',
+      });
+
+      expect(res.statusCode).toBe(409);
+    });
   });
 
   describe('POST /api/auth/login', () => {
@@ -205,6 +225,35 @@ describe('Auth & RBAC API', () => {
 
       expect(res.statusCode).toBe(403);
     });
+
+    test('returns 401 (not 403) when deactivated user provides wrong password', async () => {
+      const passwordHash = await bcrypt.hash('Secret123!', 10);
+      pool.query.mockResolvedValueOnce({
+        rows: [
+          {
+            user_id: 'user-uuid-1',
+            full_name: 'Alice Customer',
+            email: 'alice@example.com',
+            password_hash: passwordHash,
+            role: 'customer',
+            is_active: false,
+          },
+        ],
+      });
+
+      const res = await request(app).post('/api/auth/login').send({
+        email: 'alice@example.com',
+        password: 'WrongPassword!',
+      });
+
+      expect(res.statusCode).toBe(401);
+    });
+
+    test('returns 400 when login body is missing or empty', async () => {
+      const res = await request(app).post('/api/auth/login');
+      expect(res.statusCode).toBe(400);
+      expect(pool.query).not.toHaveBeenCalled();
+    });
   });
 
   describe('authenticateJWT & authorizeRoles middleware', () => {
@@ -217,6 +266,17 @@ describe('Auth & RBAC API', () => {
 
     test('authenticateJWT rejects missing Authorization header with 401', () => {
       const req = { headers: {} };
+      const res = createMockRes();
+      const next = jest.fn();
+
+      authenticateJWT(req, res, next);
+
+      expect(res.status).toHaveBeenCalledWith(401);
+      expect(next).not.toHaveBeenCalled();
+    });
+
+    test('authenticateJWT rejects invalid JWT with 401', () => {
+      const req = { headers: { authorization: 'Bearer invalid.jwt.token' } };
       const res = createMockRes();
       const next = jest.fn();
 
