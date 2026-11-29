@@ -25,6 +25,7 @@ import { ApiError, AuthUser, apiFetch, getUser } from '@/lib/api';
 import {
   Booking,
   InventoryPart,
+  QuotationPart,
   formatBDT,
   formatSlotDateTime,
   getStatusBadgeMeta,
@@ -66,7 +67,7 @@ export default function TechnicianJobPage() {
   const [partsCatalog, setPartsCatalog] = useState<InventoryPart[]>([]);
   const [partsSearch, setPartsSearch] = useState('');
   const [loadingParts, setLoadingParts] = useState(false);
-  const [selectedParts, setSelectedParts] = useState<InventoryPart[]>([]);
+  const [selectedParts, setSelectedParts] = useState<QuotationPart[]>([]);
   const [submittingQuote, setSubmittingQuote] = useState(false);
 
   // Partner shop pickup voucher state
@@ -103,8 +104,16 @@ export default function TechnicianJobPage() {
           `/api/bookings/${bookingId}`
         );
         setBooking(res.booking);
-        if (res.booking.partner_shop_id && !selectedShopId) {
-          setSelectedShopId(res.booking.partner_shop_id);
+        setAttemptsRemainingOverride(null);
+        setSelectedShopId((prev) => prev || res.booking.partner_shop_id || '');
+
+        if (!silent && res.booking.status === 'quote_sent' && res.booking.quotation) {
+          const quote = res.booking.quotation;
+          setServiceFeeInput(String(quote.service_fee ?? 0));
+          const procFee = Number(quote.procurement_fee ?? 0);
+          setIncludeProcurementFee(procFee > 0);
+          setProcurementFeeInput(String(procFee > 0 ? procFee : DEFAULT_PROCUREMENT_FEE));
+          setSelectedParts(Array.isArray(quote.parts) ? quote.parts : []);
         }
       } catch (err) {
         if (!silent) {
@@ -114,21 +123,23 @@ export default function TechnicianJobPage() {
         if (!silent) setLoading(false);
       }
     },
-    [bookingId, selectedShopId]
+    [bookingId]
   );
 
   useEffect(() => {
     void loadBooking();
   }, [loadBooking]);
 
+  const isWaitingForApproval = booking?.status === 'quote_sent';
+
   // Poll every 5s when waiting on customer quotation approval
   useEffect(() => {
-    if (!booking || booking.status !== 'quote_sent') return;
+    if (!isWaitingForApproval) return;
     const timer = window.setInterval(() => {
       void loadBooking({ silent: true });
     }, 5000);
     return () => window.clearInterval(timer);
-  }, [booking, loadBooking]);
+  }, [isWaitingForApproval, loadBooking]);
 
   // Load inventory parts when quote builder is visible
   const showQuoteBuilder =
@@ -217,7 +228,16 @@ export default function TechnicianJobPage() {
   };
 
   const handleAddPart = (part: InventoryPart) => {
-    setSelectedParts((prev) => [...prev, part]);
+    const unitPrice = Number(part.unit_price_standard);
+    setSelectedParts((prev) => [
+      ...prev,
+      {
+        part_id: part.part_id,
+        part_name: part.part_name,
+        brand: part.brand,
+        unit_price_standard: Number.isFinite(unitPrice) ? unitPrice : 0,
+      },
+    ]);
     if (!includeProcurementFee) {
       setIncludeProcurementFee(true);
     }
@@ -354,9 +374,12 @@ export default function TechnicianJobPage() {
         if (err.status === 423) {
           setAttemptsRemainingOverride(0);
           void loadBooking({ silent: true });
-        } else {
-          const currentUsed = booking.otp_attempts ?? 0;
-          const nextRemaining = Math.max(0, 3 - (currentUsed + 1));
+        } else if (err.status === 400) {
+          const maybeData = (err as ApiError & { data?: { attempts_remaining?: number } }).data;
+          const nextRemaining =
+            typeof maybeData?.attempts_remaining === 'number'
+              ? maybeData.attempts_remaining
+              : Math.max(0, 3 - ((booking.otp_attempts ?? 0) + 1));
           setAttemptsRemainingOverride(nextRemaining);
           void loadBooking({ silent: true });
         }
