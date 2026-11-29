@@ -8,6 +8,9 @@ const {
   createQuotation,
   customizeBookingQuotation,
   updateBookingStatus,
+  verifyCompletionOtp,
+  payForBooking,
+  submitReview,
 } = require('../controllers/bookingController');
 
 const router = express.Router();
@@ -19,5 +22,8 @@ router.patch('/:id/reassign', authenticateJWT, authorizeRoles('customer'), reass
 router.post('/:id/quotation', authenticateJWT, authorizeRoles('technician'), createQuotation);
 router.patch('/:id/quotation/customize', authenticateJWT, authorizeRoles('customer'), customizeBookingQuotation);
 router.patch('/:id/status', authenticateJWT, authorizeRoles('technician'), updateBookingStatus);
+router.post('/:id/verify-otp', authenticateJWT, authorizeRoles('technician'), verifyCompletionOtp);
+router.post('/:id/pay', authenticateJWT, authorizeRoles('customer'), payForBooking);
+router.post('/:id/review', authenticateJWT, authorizeRoles('customer'), submitReview);
 
 module.exports = router;

@@ -6,6 +6,13 @@ const {
   customizeQuotation,
   advanceTechnicianStatus,
 } = require('../services/quotationService');
+const { createSandboxPaymentIntent } = require('../services/paymentService');
+
+const OTP_ALLOWED_STATUSES = ['parts_pickup', 'quote_approved', 'diagnosing'];
+
+function roundCurrency(value) {
+  return Math.round(Number(value) * 100) / 100;
+}
 
 const REQUIRED_BOOKING_FIELDS = [
   'tech_id',
@@ -274,6 +281,266 @@ async function updateBookingStatus(req, res) {
   }
 }
 
+/**
+ * POST /api/bookings/:id/verify-otp
+ * Verifies the customer's 4-digit completion OTP; locks booking to disputed on 3rd failure.
+ */
+async function verifyCompletionOtp(req, res) {
+  try {
+    const { otp } = req.body || {};
+    if (typeof otp !== 'string' || !otp.trim()) {
+      return res.status(400).json({ error: 'otp is required' });
+    }
+
+    const { rows: existingRows } = await pool.query(
+      'SELECT * FROM bookings WHERE booking_id = $1',
+      [req.params.id]
+    );
+    if (existingRows.length === 0) {
+      return res.status(404).json({ error: 'Booking not found' });
+    }
+
+    const booking = existingRows[0];
+    if (booking.tech_id !== req.user.user_id) {
+      return res.status(403).json({ error: 'Forbidden: you are not assigned to this booking' });
+    }
+
+    if (booking.status === 'disputed' || Number(booking.otp_attempts) >= 3) {
+      return res.status(423).json({ error: 'Booking locked due to failed OTP attempts' });
+    }
+
+    if (!OTP_ALLOWED_STATUSES.includes(booking.status)) {
+      return res.status(400).json({
+        error: `Cannot verify OTP when booking is in ${booking.status} status`,
+      });
+    }
+
+    if (otp.trim() !== booking.completion_otp) {
+      const { rows: updatedRows } = await pool.query(
+        `UPDATE bookings
+         SET otp_attempts = otp_attempts + 1,
+             status = CASE WHEN otp_attempts + 1 >= 3 THEN 'disputed'::booking_status ELSE status END
+         WHERE booking_id = $1
+           AND tech_id = $2
+           AND status = ANY($3::booking_status[])
+           AND otp_attempts < 3
+         RETURNING *`,
+        [req.params.id, req.user.user_id, OTP_ALLOWED_STATUSES]
+      );
+
+      if (updatedRows.length === 0) {
+        return res.status(423).json({ error: 'Booking locked due to failed OTP attempts' });
+      }
+
+      const updated = updatedRows[0];
+      if (Number(updated.otp_attempts) >= 3 || updated.status === 'disputed') {
+        return res.status(423).json({
+          error: 'Booking locked due to failed OTP attempts',
+          booking: sanitizeBookingForUser(updated, req.user),
+        });
+      }
+
+      return res.status(400).json({
+        error: 'Invalid OTP',
+        attempts_remaining: 3 - Number(updated.otp_attempts),
+      });
+    }
+
+    let updatedQuotationJson = null;
+    if (booking.quotation && Array.isArray(booking.quotation.parts)) {
+      updatedQuotationJson = JSON.stringify({
+        ...booking.quotation,
+        parts: booking.quotation.parts.map((part) => ({
+          ...part,
+          pickup_status: 'installed',
+        })),
+      });
+    } else if (booking.quotation) {
+      updatedQuotationJson = JSON.stringify(booking.quotation);
+    }
+
+    const { rows: completedRows } = await pool.query(
+      `UPDATE bookings
+       SET status = 'repair_completed',
+           quotation = COALESCE($1::jsonb, quotation)
+       WHERE booking_id = $2
+         AND tech_id = $3
+         AND status = ANY($4::booking_status[])
+         AND otp_attempts < 3
+       RETURNING *`,
+      [updatedQuotationJson, req.params.id, req.user.user_id, OTP_ALLOWED_STATUSES]
+    );
+
+    if (completedRows.length === 0) {
+      return res.status(409).json({ error: 'Booking status changed concurrently' });
+    }
+
+    return res.status(200).json({
+      booking: sanitizeBookingForUser(completedRows[0], req.user),
+    });
+  } catch (err) {
+    console.error('Verify OTP error:', err);
+    return res.status(500).json({ error: 'Internal server error' });
+  }
+}
+
+/**
+ * POST /api/bookings/:id/pay
+ * Processes sandbox payment, records invoice with 15% commission, and marks booking paid.
+ */
+async function payForBooking(req, res) {
+  let client;
+  try {
+    const { rows: existingRows } = await pool.query(
+      'SELECT * FROM bookings WHERE booking_id = $1',
+      [req.params.id]
+    );
+    if (existingRows.length === 0) {
+      return res.status(404).json({ error: 'Booking not found' });
+    }
+
+    const booking = existingRows[0];
+    if (booking.customer_id !== req.user.user_id) {
+      return res.status(403).json({ error: 'Forbidden: you do not own this booking' });
+    }
+
+    if (booking.status !== 'repair_completed') {
+      return res.status(400).json({
+        error: 'Booking must be in repair_completed status before payment',
+      });
+    }
+
+    const quote = booking.quotation;
+    const serviceFee = quote ? roundCurrency(quote.service_fee || 0) : 500;
+    const procurementFee = quote ? roundCurrency(quote.procurement_fee || 0) : 0;
+    const partsTotal = quote ? roundCurrency(quote.parts_total || 0) : 0;
+    const totalAmount = roundCurrency(serviceFee + procurementFee + partsTotal);
+    const platformCommission = Number((totalAmount * 0.15).toFixed(2));
+
+    const payment = await createSandboxPaymentIntent({
+      amount: totalAmount,
+      bookingId: req.params.id,
+      paymentMethod: req.body?.payment_method,
+    });
+
+    client = await pool.connect();
+    await client.query('BEGIN');
+
+    const { rows: invoiceRows } = await client.query(
+      `INSERT INTO invoices (
+         booking_id, service_fee, procurement_fee, parts_total,
+         platform_commission, total_amount, payment_status, transaction_ref
+       )
+       VALUES ($1, $2, $3, $4, $5, $6, 'paid', $7)
+       RETURNING *`,
+      [
+        req.params.id,
+        serviceFee,
+        procurementFee,
+        partsTotal,
+        platformCommission,
+        totalAmount,
+        payment.transaction_ref,
+      ]
+    );
+
+    const { rows: bookingRows } = await client.query(
+      `UPDATE bookings
+       SET status = 'paid'
+       WHERE booking_id = $1 AND customer_id = $2 AND status = 'repair_completed'
+       RETURNING *`,
+      [req.params.id, req.user.user_id]
+    );
+
+    if (bookingRows.length === 0) {
+      const conflictErr = new Error('Booking status changed concurrently');
+      conflictErr.statusCode = 409;
+      throw conflictErr;
+    }
+
+    await client.query('COMMIT');
+
+    return res.status(200).json({
+      invoice: invoiceRows[0],
+      booking: sanitizeBookingForUser(bookingRows[0], req.user),
+    });
+  } catch (err) {
+    if (client) {
+      try {
+        await client.query('ROLLBACK');
+      } catch (rollbackErr) {
+        console.error('Rollback error:', rollbackErr);
+      }
+    }
+    if (err && err.code === '23505') {
+      return res.status(409).json({ error: 'Invoice already exists for this booking' });
+    }
+    return handleServiceError(res, err, 'Pay for booking error');
+  } finally {
+    if (client) {
+      client.release();
+    }
+  }
+}
+
+/**
+ * POST /api/bookings/:id/review
+ * Submits a 1-5 star review for a paid booking and recalculates technician rating_avg.
+ */
+async function submitReview(req, res) {
+  try {
+    const { rating, comment } = req.body || {};
+    if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
+      return res.status(400).json({ error: 'rating must be an integer between 1 and 5' });
+    }
+
+    const { rows: existingRows } = await pool.query(
+      'SELECT * FROM bookings WHERE booking_id = $1',
+      [req.params.id]
+    );
+    if (existingRows.length === 0) {
+      return res.status(404).json({ error: 'Booking not found' });
+    }
+
+    const booking = existingRows[0];
+    if (booking.customer_id !== req.user.user_id) {
+      return res.status(403).json({ error: 'Forbidden: you do not own this booking' });
+    }
+
+    if (booking.status !== 'paid') {
+      return res.status(400).json({ error: 'Booking must be paid before submitting a review' });
+    }
+
+    const normalizedComment = typeof comment === 'string' && comment.trim() ? comment.trim() : null;
+
+    const { rows: reviewRows } = await pool.query(
+      `INSERT INTO reviews (booking_id, customer_id, tech_id, rating, comment)
+       VALUES ($1, $2, $3, $4, $5)
+       RETURNING *`,
+      [req.params.id, req.user.user_id, booking.tech_id, rating, normalizedComment]
+    );
+
+    await pool.query(
+      `UPDATE technician_profiles
+       SET rating_avg = (
+         SELECT ROUND(AVG(rating)::numeric, 2)
+         FROM reviews
+         WHERE tech_id = $1
+       )
+       WHERE tech_id = $1`,
+      [booking.tech_id]
+    );
+
+    return res.status(201).json({ review: reviewRows[0] });
+  } catch (err) {
+    if (err && err.code === '23505') {
+      return res.status(409).json({ error: 'Review already submitted for this booking' });
+    }
+    console.error('Submit review error:', err);
+    return res.status(500).json({ error: 'Internal server error' });
+  }
+}
+
 module.exports = {
   listBookings,
   getBookingById,
@@ -282,4 +549,7 @@ module.exports = {
   createQuotation,
   customizeBookingQuotation,
   updateBookingStatus,
+  verifyCompletionOtp,
+  payForBooking,
+  submitReview,
 };
