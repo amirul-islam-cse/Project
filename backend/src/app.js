@@ -5,6 +5,7 @@ const pool = require('./config/db');
 const authRoutes = require('./routes/authRoutes');
 const technicianRoutes = require('./routes/technicianRoutes');
 const bookingRoutes = require('./routes/bookingRoutes');
+const inventoryRoutes = require('./routes/inventoryRoutes');
 
 const app = express();
 
@@ -15,6 +16,7 @@ app.use(express.json());
 app.use('/api/auth', authRoutes);
 app.use('/api/technicians', technicianRoutes);
 app.use('/api/bookings', bookingRoutes);
+app.use('/api/inventory', inventoryRoutes);
 
 app.get('/api/health', async (req, res) => {
   try {
