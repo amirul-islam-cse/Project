@@ -3,6 +3,7 @@ const helmet = require('helmet');
 const cors = require('cors');
 const pool = require('./config/db');
 const authRoutes = require('./routes/authRoutes');
+const technicianRoutes = require('./routes/technicianRoutes');
 
 const app = express();
 
@@ -11,6 +12,7 @@ app.use(cors());
 app.use(express.json());
 
 app.use('/api/auth', authRoutes);
+app.use('/api/technicians', technicianRoutes);
 
 app.get('/api/health', async (req, res) => {
   try {
