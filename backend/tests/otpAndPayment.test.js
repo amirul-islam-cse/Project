@@ -1,6 +1,16 @@
 const request = require('supertest');
 const jwt = require('jsonwebtoken');
 
+const mockStripeCreate = jest.fn();
+
+jest.mock('stripe', () =>
+  jest.fn(() => ({
+    paymentIntents: {
+      create: mockStripeCreate,
+    },
+  }))
+);
+
 jest.mock('../src/config/db', () => ({
   query: jest.fn(),
   connect: jest.fn(),
@@ -9,6 +19,7 @@ jest.mock('../src/config/db', () => ({
 const pool = require('../src/config/db');
 const app = require('../src/app');
 const { JWT_SECRET } = require('../src/config/env');
+const { createSandboxPaymentIntent } = require('../src/services/paymentService');
 
 function signToken(payload) {
   return jwt.sign(payload, JWT_SECRET, { expiresIn: '15m' });
@@ -22,6 +33,7 @@ describe('Completion OTP Verification, Sandbox Payment & Reviews', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    mockStripeCreate.mockResolvedValue({ id: 'pi_mock_123', status: 'succeeded' });
   });
 
   describe('POST /api/bookings/:id/verify-otp', () => {
@@ -366,6 +378,50 @@ describe('Completion OTP Verification, Sandbox Payment & Reviews', () => {
         .send({ rating: 4 });
 
       expect(res.statusCode).toBe(400);
+    });
+  });
+
+  describe('createSandboxPaymentIntent', () => {
+    test('maps stripe_sandbox paymentMethod to pm_card_visa instead of passing stripe_sandbox to Stripe', async () => {
+      const prevKey = process.env.STRIPE_SECRET_KEY;
+      process.env.STRIPE_SECRET_KEY = 'sk_test_mock_key';
+      try {
+        const result = await createSandboxPaymentIntent({
+          amount: 1500,
+          bookingId: 'booking-uuid-1',
+          paymentMethod: 'stripe_sandbox',
+        });
+
+        expect(mockStripeCreate).toHaveBeenCalledTimes(1);
+        const passedParams = mockStripeCreate.mock.calls[0][0];
+        expect(passedParams.payment_method).toBe('pm_card_visa');
+        expect(passedParams.payment_method).not.toBe('stripe_sandbox');
+        expect(result).toEqual({
+          transaction_ref: 'pi_mock_123',
+          status: 'succeeded',
+        });
+      } finally {
+        if (prevKey === undefined) {
+          delete process.env.STRIPE_SECRET_KEY;
+        } else {
+          process.env.STRIPE_SECRET_KEY = prevKey;
+        }
+      }
+    });
+  });
+
+  describe('PostgreSQL 22P02 invalid UUID handling', () => {
+    test('returns 400 Invalid ID format when database raises 22P02', async () => {
+      const pgErr = new Error('invalid input syntax for type uuid');
+      pgErr.code = '22P02';
+      pool.query.mockRejectedValueOnce(pgErr);
+
+      const res = await request(app)
+        .get('/api/bookings/not-a-valid-uuid')
+        .set('Authorization', `Bearer ${customerToken}`);
+
+      expect(res.statusCode).toBe(400);
+      expect(res.body).toEqual({ error: 'Invalid ID format' });
     });
   });
 });

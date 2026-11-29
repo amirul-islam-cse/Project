@@ -101,6 +101,8 @@ export const PART_CATEGORIES = [
   'Charger',
   'Fan',
   'Network',
+  'Cooling',
+  'Display',
 ] as const;
 
 const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;

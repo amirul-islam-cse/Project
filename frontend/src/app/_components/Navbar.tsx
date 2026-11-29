@@ -42,7 +42,6 @@ function getLinksForRole(role: AuthUser['role'] | null): NavLink[] {
       return [
         { href: '/inventory/catalog', label: 'Parts Catalog' },
         { href: '/inventory/partner-shops', label: 'Partner Shops' },
-        { href: '/inventory/requisitions', label: 'Requisitions' },
       ];
     case 'admin':
       return [

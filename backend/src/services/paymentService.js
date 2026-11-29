@@ -21,7 +21,9 @@ async function createSandboxPaymentIntent({ amount, bookingId, paymentMethod }) 
       metadata: { booking_id: bookingId },
     };
     if (typeof paymentMethod === 'string' && paymentMethod.trim()) {
-      params.payment_method = paymentMethod.trim();
+      const trimmedMethod = paymentMethod.trim();
+      params.payment_method =
+        trimmedMethod === 'stripe_sandbox' ? 'pm_card_visa' : trimmedMethod;
     }
     const intent = await stripe.paymentIntents.create(params);
     return {

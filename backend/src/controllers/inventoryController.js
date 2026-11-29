@@ -1,6 +1,7 @@
 const jwt = require('jsonwebtoken');
 const pool = require('../config/db');
 const { JWT_SECRET } = require('../config/env');
+const { handlePgError } = require('../utils/errors');
 
 const VALID_BOOKING_VOUCHER_STATUSES = ['quote_approved', 'parts_pickup'];
 const VALID_PICKUP_STATUSES = ['collected', 'returned'];
@@ -87,8 +88,7 @@ async function listParts(req, res) {
 
     return res.status(200).json({ parts: rows });
   } catch (err) {
-    console.error('List parts error:', err);
-    return res.status(500).json({ error: 'Internal server error' });
+    return handlePgError(err, res, 'List parts error');
   }
 }
 
@@ -153,8 +153,7 @@ async function createPart(req, res) {
     if (err.code === '23505') {
       return res.status(409).json({ error: 'A part with this sku_code already exists' });
     }
-    console.error('Create part error:', err);
-    return res.status(500).json({ error: 'Internal server error' });
+    return handlePgError(err, res, 'Create part error');
   }
 }
 
@@ -233,8 +232,7 @@ async function updatePart(req, res) {
     if (err.code === '23505') {
       return res.status(409).json({ error: 'A part with this sku_code already exists' });
     }
-    console.error('Update part error:', err);
-    return res.status(500).json({ error: 'Internal server error' });
+    return handlePgError(err, res, 'Update part error');
   }
 }
 
@@ -260,8 +258,7 @@ async function listPartnerShops(req, res) {
 
     return res.status(200).json({ partner_shops: rows });
   } catch (err) {
-    console.error('List partner shops error:', err);
-    return res.status(500).json({ error: 'Internal server error' });
+    return handlePgError(err, res, 'List partner shops error');
   }
 }
 
@@ -293,8 +290,7 @@ async function createPartnerShop(req, res) {
 
     return res.status(201).json({ partner_shop: rows[0] });
   } catch (err) {
-    console.error('Create partner shop error:', err);
-    return res.status(500).json({ error: 'Internal server error' });
+    return handlePgError(err, res, 'Create partner shop error');
   }
 }
 
@@ -370,8 +366,7 @@ async function verifyPartnerShopVoucher(req, res) {
     const { completion_otp, ...sanitizedBooking } = rows[0];
     return res.status(200).json({ booking: sanitizedBooking });
   } catch (err) {
-    console.error('Verify voucher error:', err);
-    return res.status(500).json({ error: 'Internal server error' });
+    return handlePgError(err, res, 'Verify voucher error');
   }
 }
 

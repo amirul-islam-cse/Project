@@ -1,5 +1,6 @@
 const pool = require('../config/db');
 const { isSlotAvailable } = require('../services/scheduleService');
+const { handlePgError } = require('../utils/errors');
 
 const EMERGENCY_SLA_MINUTES = 15;
 
@@ -35,8 +36,7 @@ async function listPendingTechnicians(req, res) {
 
     return res.status(200).json({ technicians: rows });
   } catch (err) {
-    console.error('List pending technicians error:', err);
-    return res.status(500).json({ error: 'Internal server error' });
+    return handlePgError(err, res, 'List pending technicians error');
   }
 }
 
@@ -66,8 +66,7 @@ async function verifyTechnician(req, res) {
 
     return res.status(200).json({ technician: rows[0] });
   } catch (err) {
-    console.error('Verify technician error:', err);
-    return res.status(500).json({ error: 'Internal server error' });
+    return handlePgError(err, res, 'Verify technician error');
   }
 }
 
@@ -105,8 +104,7 @@ async function listEmergencyQueue(req, res) {
 
     return res.status(200).json({ bookings });
   } catch (err) {
-    console.error('List emergency queue error:', err);
-    return res.status(500).json({ error: 'Internal server error' });
+    return handlePgError(err, res, 'List emergency queue error');
   }
 }
 
@@ -165,8 +163,7 @@ async function reassignEmergencyBooking(req, res) {
     if (err && err.code === '23505') {
       return res.status(409).json({ error: 'Slot is not available' });
     }
-    console.error('Admin reassign booking error:', err);
-    return res.status(500).json({ error: 'Internal server error' });
+    return handlePgError(err, res, 'Admin reassign booking error');
   }
 }
 
@@ -185,8 +182,7 @@ async function listDisputes(req, res) {
 
     return res.status(200).json({ bookings: rows.map(stripOtp) });
   } catch (err) {
-    console.error('List disputes error:', err);
-    return res.status(500).json({ error: 'Internal server error' });
+    return handlePgError(err, res, 'List disputes error');
   }
 }
 
@@ -232,8 +228,7 @@ async function getRevenueAnalytics(req, res) {
       emergency_queue_count: Number(bStats.emergency_queue_count || 0),
     });
   } catch (err) {
-    console.error('Get revenue analytics error:', err);
-    return res.status(500).json({ error: 'Internal server error' });
+    return handlePgError(err, res, 'Get revenue analytics error');
   }
 }
 

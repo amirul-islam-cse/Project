@@ -7,6 +7,7 @@ const {
   advanceTechnicianStatus,
 } = require('../services/quotationService');
 const { createSandboxPaymentIntent } = require('../services/paymentService');
+const { handlePgError } = require('../utils/errors');
 
 const OTP_ALLOWED_STATUSES = ['parts_pickup', 'quote_approved', 'diagnosing'];
 
@@ -47,8 +48,7 @@ async function listBookings(req, res) {
     const bookings = rows.map((row) => sanitizeBookingForUser(row, req.user));
     return res.status(200).json({ bookings });
   } catch (err) {
-    console.error('List bookings error:', err);
-    return res.status(500).json({ error: 'Internal server error' });
+    return handlePgError(err, res, 'List bookings error');
   }
 }
 
@@ -80,8 +80,7 @@ async function getBookingById(req, res) {
 
     return res.status(200).json({ booking: sanitizeBookingForUser(booking, req.user) });
   } catch (err) {
-    console.error('Get booking error:', err);
-    return res.status(500).json({ error: 'Internal server error' });
+    return handlePgError(err, res, 'Get booking error');
   }
 }
 
@@ -138,8 +137,7 @@ async function createBooking(req, res) {
     if (err && err.code === '23505') {
       return res.status(409).json({ error: 'Slot is not available' });
     }
-    console.error('Create booking error:', err);
-    return res.status(500).json({ error: 'Internal server error' });
+    return handlePgError(err, res, 'Create booking error');
   }
 }
 
@@ -211,17 +209,8 @@ async function reassignBooking(req, res) {
     if (err && err.code === '23505') {
       return res.status(409).json({ error: 'Slot is not available' });
     }
-    console.error('Reassign booking error:', err);
-    return res.status(500).json({ error: 'Internal server error' });
+    return handlePgError(err, res, 'Reassign booking error');
   }
-}
-
-function handleServiceError(res, err, label) {
-  if (err && err.statusCode) {
-    return res.status(err.statusCode).json({ error: err.message });
-  }
-  console.error(`${label}:`, err);
-  return res.status(500).json({ error: 'Internal server error' });
 }
 
 /**
@@ -240,7 +229,7 @@ async function createQuotation(req, res) {
     });
     return res.status(200).json({ booking: sanitizeBookingForUser(booking, req.user) });
   } catch (err) {
-    return handleServiceError(res, err, 'Create quotation error');
+    return handlePgError(err, res, 'Create quotation error');
   }
 }
 
@@ -259,7 +248,7 @@ async function customizeBookingQuotation(req, res) {
     });
     return res.status(200).json({ booking: sanitizeBookingForUser(booking, req.user) });
   } catch (err) {
-    return handleServiceError(res, err, 'Customize quotation error');
+    return handlePgError(err, res, 'Customize quotation error');
   }
 }
 
@@ -277,7 +266,7 @@ async function updateBookingStatus(req, res) {
     });
     return res.status(200).json({ booking: sanitizeBookingForUser(booking, req.user) });
   } catch (err) {
-    return handleServiceError(res, err, 'Update booking status error');
+    return handlePgError(err, res, 'Update booking status error');
   }
 }
 
@@ -379,8 +368,7 @@ async function verifyCompletionOtp(req, res) {
       booking: sanitizeBookingForUser(completedRows[0], req.user),
     });
   } catch (err) {
-    console.error('Verify OTP error:', err);
-    return res.status(500).json({ error: 'Internal server error' });
+    return handlePgError(err, res, 'Verify OTP error');
   }
 }
 
@@ -475,7 +463,7 @@ async function payForBooking(req, res) {
     if (err && err.code === '23505') {
       return res.status(409).json({ error: 'Invoice already exists for this booking' });
     }
-    return handleServiceError(res, err, 'Pay for booking error');
+    return handlePgError(err, res, 'Pay for booking error');
   } finally {
     if (client) {
       client.release();
@@ -536,8 +524,7 @@ async function submitReview(req, res) {
     if (err && err.code === '23505') {
       return res.status(409).json({ error: 'Review already submitted for this booking' });
     }
-    console.error('Submit review error:', err);
-    return res.status(500).json({ error: 'Internal server error' });
+    return handlePgError(err, res, 'Submit review error');
   }
 }
 
