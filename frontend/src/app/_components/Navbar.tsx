@@ -49,6 +49,7 @@ function getLinksForRole(role: AuthUser['role'] | null): NavLink[] {
         { href: '/admin/overview', label: 'Overview' },
         { href: '/admin/technicians/pending', label: 'Pending Techs' },
         { href: '/admin/emergency-queue', label: 'Emergency Queue' },
+        { href: '/admin/disputes', label: 'Disputes' },
       ];
     default:
       return [{ href: '/technicians', label: 'Find Technicians' }];
