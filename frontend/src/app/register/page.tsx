@@ -8,22 +8,19 @@ import {
   ArrowRight,
   Lock,
   Mail,
-  MapPin,
   Phone,
   ShieldCheck,
-  User,
+  User as UserIcon,
   Wrench,
 } from 'lucide-react';
-import { apiFetch, AuthUser, getRoleRedirectPath, setAuth } from '@/lib/api';
+import { apiFetch, getRoleRedirectPath, setAuth, User } from '@/lib/api';
 
 interface RegisterResponse {
   token: string;
-  user: AuthUser;
+  user: User;
 }
 
 type PublicRole = 'customer' | 'technician';
-
-const AREA_OPTIONS = ['Dhanmondi', 'Mirpur', 'Uttara', 'Banani', 'Gulshan', 'Mohammadpur'];
 
 export default function RegisterPage() {
   const router = useRouter();
@@ -32,9 +29,6 @@ export default function RegisterPage() {
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
-  const [operatingArea, setOperatingArea] = useState('Dhanmondi');
-  const [skillsInput, setSkillsInput] = useState('');
-  const [nidNumber, setNidNumber] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -44,28 +38,15 @@ export default function RegisterPage() {
     setLoading(true);
 
     try {
-      const payload: Record<string, unknown> = {
-        full_name: fullName.trim(),
-        email: email.trim(),
-        phone: phone.trim(),
-        password,
-        role,
-      };
-
-      if (role === 'technician') {
-        payload.operating_area = operatingArea.trim();
-        payload.skills = skillsInput
-          .split(',')
-          .map((s) => s.trim())
-          .filter(Boolean);
-        if (nidNumber.trim()) {
-          payload.nid_number = nidNumber.trim();
-        }
-      }
-
       const data = await apiFetch<RegisterResponse>('/api/auth/register', {
         method: 'POST',
-        body: JSON.stringify(payload),
+        body: JSON.stringify({
+          full_name: fullName.trim(),
+          email: email.trim(),
+          phone: phone.trim(),
+          password,
+          role,
+        }),
       });
       setAuth(data.token, data.user);
       router.push(getRoleRedirectPath(data.user.role));
@@ -86,7 +67,7 @@ export default function RegisterPage() {
           <div>
             <h1 className="text-xl font-bold text-[#1E3A8A]">Create your account</h1>
             <p className="text-xs text-[#475569]">
-              Join FixitNow as a customer or verified technician
+              Join FixitNow as a customer or field technician
             </p>
           </div>
         </div>
@@ -102,7 +83,7 @@ export default function RegisterPage() {
                 : 'text-[#475569] hover:text-[#1E3A8A]'
             }`}
           >
-            <User className="h-4 w-4" aria-hidden="true" />
+            <UserIcon className="h-4 w-4" aria-hidden="true" />
             <span>Customer</span>
           </button>
           <button
@@ -118,6 +99,16 @@ export default function RegisterPage() {
             <span>Technician</span>
           </button>
         </div>
+
+        {role === 'technician' && (
+          <div className="mt-4 flex items-start gap-2.5 rounded-lg border border-[#BFDBFE] bg-[#EFF6FF] p-3 text-xs text-[#1E3A8A]">
+            <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-[#1E40AF]" aria-hidden="true" />
+            <span>
+              New technician accounts start in <strong>pending</strong> verification status until
+              approved by an administrator.
+            </span>
+          </div>
+        )}
 
         {error && (
           <div
@@ -138,7 +129,7 @@ export default function RegisterPage() {
               Full Name
             </label>
             <div className="relative mt-1.5">
-              <User
+              <UserIcon
                 className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#475569]"
                 aria-hidden="true"
               />
@@ -199,7 +190,7 @@ export default function RegisterPage() {
                   value={phone}
                   onChange={(e) => setPhone(e.target.value)}
                   placeholder="01711000000"
-                  className="w-full rounded-md border border-[#BFDBFE] bg-white py-2.5 pl-10 pr-3 text-sm text-[#1E3A8A] placeholder:text-[#475569]/60 focus:border-[#1E40AF] focus:outline-none focus:ring-2 focus:ring-[#1E40AF]/20"
+                  className="font-mono-tabular w-full rounded-md border border-[#BFDBFE] bg-white py-2.5 pl-10 pr-3 text-sm text-[#1E3A8A] placeholder:text-[#475569]/60 focus:border-[#1E40AF] focus:outline-none focus:ring-2 focus:ring-[#1E40AF]/20"
                 />
               </div>
             </div>
@@ -230,76 +221,6 @@ export default function RegisterPage() {
               />
             </div>
           </div>
-
-          {role === 'technician' && (
-            <div className="space-y-4 rounded-lg border border-[#BFDBFE] bg-[#EFF6FF] p-4">
-              <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-[#1E40AF]">
-                <ShieldCheck className="h-4 w-4" aria-hidden="true" />
-                <span>Technician Profile Details</span>
-              </div>
-
-              <div>
-                <label
-                  htmlFor="reg-area"
-                  className="block text-sm font-medium text-[#1E3A8A]"
-                >
-                  Operating Area
-                </label>
-                <div className="relative mt-1.5">
-                  <MapPin
-                    className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#475569]"
-                    aria-hidden="true"
-                  />
-                  <select
-                    id="reg-area"
-                    value={operatingArea}
-                    onChange={(e) => setOperatingArea(e.target.value)}
-                    className="w-full cursor-pointer rounded-md border border-[#BFDBFE] bg-white py-2.5 pl-10 pr-3 text-sm text-[#1E3A8A] focus:border-[#1E40AF] focus:outline-none focus:ring-2 focus:ring-[#1E40AF]/20"
-                  >
-                    {AREA_OPTIONS.map((area) => (
-                      <option key={area} value={area}>
-                        {area}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              <div>
-                <label
-                  htmlFor="reg-skills"
-                  className="block text-sm font-medium text-[#1E3A8A]"
-                >
-                  Skills (comma-separated)
-                </label>
-                <input
-                  id="reg-skills"
-                  type="text"
-                  value={skillsInput}
-                  onChange={(e) => setSkillsInput(e.target.value)}
-                  placeholder="Laptop Repair, SSD Upgrade, Router Setup"
-                  className="mt-1.5 w-full rounded-md border border-[#BFDBFE] bg-white px-3 py-2.5 text-sm text-[#1E3A8A] placeholder:text-[#475569]/60 focus:border-[#1E40AF] focus:outline-none focus:ring-2 focus:ring-[#1E40AF]/20"
-                />
-              </div>
-
-              <div>
-                <label
-                  htmlFor="reg-nid"
-                  className="block text-sm font-medium text-[#1E3A8A]"
-                >
-                  NID Number (optional for onboarding)
-                </label>
-                <input
-                  id="reg-nid"
-                  type="text"
-                  value={nidNumber}
-                  onChange={(e) => setNidNumber(e.target.value)}
-                  placeholder="e.g. 1998123456789"
-                  className="font-mono-tabular mt-1.5 w-full rounded-md border border-[#BFDBFE] bg-white px-3 py-2.5 text-sm text-[#1E3A8A] placeholder:text-[#475569]/60 focus:border-[#1E40AF] focus:outline-none focus:ring-2 focus:ring-[#1E40AF]/20"
-                />
-              </div>
-            </div>
-          )}
 
           <button
             type="submit"

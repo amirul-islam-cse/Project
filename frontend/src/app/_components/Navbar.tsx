@@ -9,16 +9,16 @@ import {
   Menu,
   Package,
   ShieldCheck,
-  User,
+  User as UserIcon,
   Wrench,
   X,
 } from 'lucide-react';
 import {
   AUTH_CHANGE_EVENT,
-  AuthUser,
   clearAuth,
   getRoleRedirectPath,
   getUser,
+  User,
 } from '@/lib/api';
 
 interface NavLink {
@@ -26,36 +26,39 @@ interface NavLink {
   label: string;
 }
 
-function getLinksForRole(role: AuthUser['role'] | null): NavLink[] {
+function getLinksForRole(role: User['role'] | null): NavLink[] {
   switch (role) {
     case 'customer':
       return [
         { href: '/technicians', label: 'Technicians' },
         { href: '/bookings', label: 'My Bookings' },
+        { href: '/catalog/parts', label: 'Parts Catalog' },
       ];
     case 'technician':
       return [
         { href: '/technician/dashboard', label: 'Dashboard' },
-        { href: '/technician/schedule', label: 'Schedule' },
+        { href: '/technician/field-stock', label: 'Field Stock' },
       ];
     case 'inventory_manager':
       return [
         { href: '/inventory/catalog', label: 'Parts Catalog' },
-        { href: '/inventory/partner-shops', label: 'Partner Shops' },
+        { href: '/inventory/requisitions', label: 'Requisitions' },
       ];
     case 'admin':
       return [
         { href: '/admin/overview', label: 'Overview' },
-        { href: '/admin/technicians/pending', label: 'Pending Techs' },
-        { href: '/admin/emergency-queue', label: 'Emergency Queue' },
+        { href: '/admin/technicians/pending', label: 'Verify Techs' },
         { href: '/admin/disputes', label: 'Disputes' },
       ];
     default:
-      return [{ href: '/technicians', label: 'Find Technicians' }];
+      return [
+        { href: '/technicians', label: 'Technicians' },
+        { href: '/catalog/parts', label: 'Parts Catalog' },
+      ];
   }
 }
 
-function formatRoleLabel(role: AuthUser['role']): string {
+function formatRoleLabel(role: User['role']): string {
   switch (role) {
     case 'inventory_manager':
       return 'Inventory';
@@ -68,7 +71,7 @@ function formatRoleLabel(role: AuthUser['role']): string {
   }
 }
 
-function RoleIcon({ role }: { role: AuthUser['role'] }) {
+function RoleIcon({ role }: { role: User['role'] }) {
   switch (role) {
     case 'admin':
       return <ShieldCheck className="h-3.5 w-3.5 text-[#1E40AF]" aria-hidden="true" />;
@@ -77,14 +80,14 @@ function RoleIcon({ role }: { role: AuthUser['role'] }) {
     case 'technician':
       return <LayoutDashboard className="h-3.5 w-3.5 text-[#1E40AF]" aria-hidden="true" />;
     default:
-      return <User className="h-3.5 w-3.5 text-[#1E40AF]" aria-hidden="true" />;
+      return <UserIcon className="h-3.5 w-3.5 text-[#1E40AF]" aria-hidden="true" />;
   }
 }
 
 export default function Navbar() {
   const pathname = usePathname();
   const router = useRouter();
-  const [user, setUser] = useState<AuthUser | null>(null);
+  const [user, setUser] = useState<User | null>(null);
   const [mobileOpen, setMobileOpen] = useState(false);
 
   useEffect(() => {
@@ -152,7 +155,7 @@ export default function Navbar() {
               <div className="flex items-center gap-2 rounded-md border border-[#BFDBFE] bg-[#EFF6FF] px-3 py-1.5 text-sm">
                 <RoleIcon role={user.role} />
                 <span className="font-medium text-[#1E3A8A]">{user.full_name}</span>
-                <span className="rounded bg-white px-1.5 py-0.5 text-xs font-medium text-[#475569] border border-[#BFDBFE]">
+                <span className="rounded border border-[#BFDBFE] bg-white px-1.5 py-0.5 text-xs font-medium text-[#475569]">
                   {formatRoleLabel(user.role)}
                 </span>
               </div>

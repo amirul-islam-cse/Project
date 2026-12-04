@@ -1,280 +1,290 @@
 'use client';
 
-import Link from 'next/link';
-import { useCallback, useEffect, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
-  FileText,
-  Lock,
-  MapPin,
   RefreshCw,
   ShieldAlert,
+  X,
 } from 'lucide-react';
-import { ApiError, AuthUser, apiFetch, getUser } from '@/lib/api';
-import { Booking, formatBDT, formatSlotDateTime } from '@/lib/customer';
+import { apiFetch } from '@/lib/api';
+import { Dispute, formatDateTime, getDisputeBadgeMeta } from '@/lib/customer';
+
+interface DisputesResponse {
+  disputes: Dispute[];
+}
 
 export default function AdminDisputesPage() {
-  const [user, setUser] = useState<AuthUser | null>(null);
-  const [authChecked, setAuthChecked] = useState(false);
-
-  const [disputes, setDisputes] = useState<Booking[]>([]);
+  const [disputes, setDisputes] = useState<Dispute[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [actionMsg, setActionMsg] = useState<string | null>(null);
 
-  const isAuthorized = user !== null && user.role === 'admin';
+  // Modal state
+  const [activeDispute, setActiveDispute] = useState<Dispute | null>(null);
+  const [decision, setDecision] = useState<'resolved' | 'rejected'>('resolved');
+  const [resolutionNotes, setResolutionNotes] = useState('');
+  const [submitting, setSubmitting] = useState(false);
 
   const loadDisputes = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const data = await apiFetch<{ bookings: Booking[] }>('/api/admin/disputes');
-      setDisputes(Array.isArray(data.bookings) ? data.bookings : []);
+      const data = await apiFetch<DisputesResponse>('/api/admin/disputes');
+      setDisputes(data.disputes || []);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Failed to load disputed bookings.');
+      setError(err instanceof Error ? err.message : 'Failed to load disputes');
     } finally {
       setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    setUser(getUser());
-    setAuthChecked(true);
-  }, []);
+    loadDisputes();
+  }, [loadDisputes]);
 
-  useEffect(() => {
-    if (!authChecked) return;
-    if (!isAuthorized) {
-      setLoading(false);
-      return;
+  const openModal = (dispute: Dispute, initialDecision: 'resolved' | 'rejected') => {
+    setActiveDispute(dispute);
+    setDecision(initialDecision);
+    setResolutionNotes('');
+  };
+
+  const handleResolveSubmit = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (!activeDispute) return;
+    setSubmitting(true);
+    setError(null);
+    setActionMsg(null);
+    try {
+      await apiFetch(`/api/admin/disputes/${activeDispute.id}/resolve`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          status: decision,
+          resolution_notes: resolutionNotes.trim() || null,
+        }),
+      });
+      setActiveDispute(null);
+      setResolutionNotes('');
+      setActionMsg(`Dispute ${decision}.`);
+      await loadDisputes();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to resolve dispute');
+    } finally {
+      setSubmitting(false);
     }
-    void loadDisputes();
-  }, [authChecked, isAuthorized, loadDisputes]);
-
-  if (authChecked && !isAuthorized) {
-    return (
-      <main className="mx-auto max-w-3xl px-4 py-12 sm:px-6">
-        <div className="rounded-lg border border-[#BFDBFE] bg-white p-8 text-center">
-          <ShieldAlert className="mx-auto h-10 w-10 text-[#D97706]" aria-hidden="true" />
-          <h1 className="mt-4 text-xl font-bold text-[#1E3A8A]">Admin Access Required</h1>
-          <p className="mt-2 text-sm text-[#475569]">
-            Please sign in with an Admin account to audit disputed and OTP-locked bookings.
-          </p>
-          <Link
-            href="/login"
-            className="mt-5 inline-flex cursor-pointer items-center rounded-md bg-[#1E40AF] px-4 py-2 text-sm font-semibold text-white transition-colors duration-150 hover:bg-[#1E3A8A] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1E40AF]"
-          >
-            Sign In
-          </Link>
-        </div>
-      </main>
-    );
-  }
+  };
 
   return (
-    <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
+    <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-[#1E3A8A]">
-            Disputes &amp; OTP-Locked Bookings
+          <h1 className="text-2xl font-bold tracking-tight text-[#1E3A8A] sm:text-3xl">
+            Dispute Resolution
           </h1>
           <p className="mt-1 text-sm text-[#475569]">
-            Audit bookings locked after 3 failed completion OTP attempts or escalated disputes.
+            Review customer and technician disputes and record resolution outcomes.
           </p>
         </div>
 
         <button
           type="button"
-          onClick={() => void loadDisputes()}
-          className="inline-flex cursor-pointer items-center gap-1.5 self-start rounded-md border border-[#BFDBFE] bg-white px-3 py-2 text-sm font-medium text-[#1E40AF] transition-colors duration-150 hover:bg-[#EFF6FF] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1E40AF] sm:self-auto"
+          onClick={loadDisputes}
+          disabled={loading}
+          className="inline-flex cursor-pointer items-center gap-2 rounded-md border border-[#BFDBFE] bg-white px-3.5 py-2 text-sm font-medium text-[#1E40AF] hover:bg-[#EFF6FF] disabled:opacity-60"
         >
-          <RefreshCw className="h-4 w-4" aria-hidden="true" />
+          <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
           <span>Refresh</span>
         </button>
       </div>
 
+      {actionMsg && (
+        <div className="mt-4 flex items-center gap-2 rounded-lg border border-green-200 bg-green-50 p-3.5 text-sm text-[#16A34A]">
+          <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span>{actionMsg}</span>
+        </div>
+      )}
+
       {error && (
         <div
           role="alert"
-          className="mt-4 flex items-center gap-2 rounded-md border border-[#FCA5A5] bg-[#FEF2F2] px-4 py-3 text-sm text-[#DC2626]"
+          className="mt-4 flex items-center gap-2 rounded-lg border border-red-200 bg-red-50 p-3.5 text-sm text-[#DC2626]"
         >
           <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
           <span>{error}</span>
         </div>
       )}
 
-      <section className="mt-6 space-y-4">
-        {loading ? (
-          <div className="rounded-lg border border-[#BFDBFE] bg-white p-8 text-center text-sm text-[#475569]">
-            Loading disputed bookings...
-          </div>
-        ) : disputes.length === 0 ? (
-          <div className="rounded-lg border border-[#BFDBFE] bg-white p-10 text-center">
-            <CheckCircle2 className="mx-auto h-10 w-10 text-[#16A34A]" aria-hidden="true" />
-            <p className="mt-3 text-sm font-medium text-[#1E3A8A]">
-              No active disputed bookings.
-            </p>
-            <p className="mt-1 text-xs text-[#475569]">
-              All repairs and OTP verifications are currently clear.
-            </p>
-          </div>
-        ) : (
-          disputes.map((booking) => {
-            const quotation = booking.quotation;
-            const parts = quotation?.parts || [];
-            const otpAttempts = booking.otp_attempts ?? 0;
-
+      {loading ? (
+        <div className="mt-6 space-y-4">
+          {[1, 2].map((n) => (
+            <div
+              key={n}
+              className="h-32 animate-pulse rounded-xl border border-[#BFDBFE] bg-white p-6"
+            />
+          ))}
+        </div>
+      ) : disputes.length === 0 ? (
+        <div className="mt-8 rounded-xl border border-[#BFDBFE] bg-white p-10 text-center">
+          <ShieldAlert className="mx-auto h-10 w-10 text-[#1E40AF]" aria-hidden="true" />
+          <h2 className="mt-3 text-lg font-semibold text-[#1E3A8A]">No disputes</h2>
+          <p className="mt-1 text-sm text-[#475569]">No booking disputes have been filed.</p>
+        </div>
+      ) : (
+        <div className="mt-6 space-y-4">
+          {disputes.map((d) => {
+            const badge = getDisputeBadgeMeta(d.status);
+            const isOpen = d.status === 'open' || d.status === 'under_review';
             return (
-              <article
-                key={booking.booking_id}
-                className="rounded-lg border border-[#FCA5A5] bg-white p-5"
+              <div
+                key={d.id}
+                className="rounded-xl border border-[#BFDBFE] bg-white p-6"
               >
-                <div className="flex flex-col gap-3 border-b border-[#BFDBFE] pb-4 sm:flex-row sm:items-start sm:justify-between">
+                <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
                   <div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-mono-tabular text-xs font-semibold text-[#1E40AF]">
-                        #{booking.booking_id}
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <span className="font-mono-tabular rounded border border-[#BFDBFE] bg-[#EFF6FF] px-2 py-0.5 text-xs font-semibold text-[#1E40AF]">
+                        {d.booking_code || d.booking_id.slice(0, 8)}
                       </span>
-                      <span className="inline-flex items-center gap-1 rounded border border-[#FCA5A5] bg-[#FEF2F2] px-2 py-0.5 text-xs font-semibold text-[#DC2626]">
-                        <Lock className="h-3 w-3" aria-hidden="true" />
-                        Disputed (OTP Attempts:{' '}
-                        <span className="font-mono-tabular">{otpAttempts}/3</span>)
+                      <span
+                        className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold ${badge.className}`}
+                      >
+                        {badge.label}
                       </span>
-                      <span className="inline-flex items-center gap-1 rounded border border-[#BFDBFE] bg-[#EFF6FF] px-2 py-0.5 text-xs font-medium text-[#1E40AF]">
-                        <MapPin className="h-3 w-3" aria-hidden="true" />
-                        {booking.area}
+                      <span className="font-mono-tabular text-xs text-[#475569]">
+                        {formatDateTime(d.created_at)}
                       </span>
-                    </div>
-                    <h2 className="mt-2 text-lg font-bold text-[#1E3A8A]">
-                      {booking.service_type}
-                    </h2>
-                    <p className="mt-1 text-sm text-[#475569]">{booking.issue_description}</p>
-                  </div>
-
-                  <div className="text-left sm:text-right">
-                    <div className="text-xs font-semibold uppercase tracking-wide text-[#475569]">
-                      Scheduled Slot
-                    </div>
-                    <div className="mt-0.5 font-mono-tabular text-xs font-medium text-[#1E3A8A]">
-                      {formatSlotDateTime(booking.scheduled_slot)}
-                    </div>
-                    <div className="mt-2 text-xs text-[#475569]">
-                      Created:{' '}
-                      <span className="font-mono-tabular">
-                        {new Date(booking.created_at).toLocaleString('en-US', {
-                          month: 'short',
-                          day: 'numeric',
-                          hour: '2-digit',
-                          minute: '2-digit',
-                        })}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
-                  <div className="rounded-md border border-[#BFDBFE] bg-[#EFF6FF]/60 p-4">
-                    <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-[#1E3A8A]">
-                      <FileText className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Quotation Breakdown</span>
                     </div>
 
-                    {quotation ? (
-                      <div className="mt-3 space-y-2 text-sm">
-                        <div className="flex justify-between text-[#475569]">
-                          <span>Service Fee</span>
-                          <span className="font-mono-tabular font-medium text-[#1E3A8A]">
-                            {formatBDT(quotation.service_fee)}
-                          </span>
-                        </div>
-                        <div className="flex justify-between text-[#475569]">
-                          <span>Procurement Fee</span>
-                          <span className="font-mono-tabular font-medium text-[#1E3A8A]">
-                            {formatBDT(quotation.procurement_fee)}
-                          </span>
-                        </div>
-                        <div className="flex justify-between text-[#475569]">
-                          <span>Parts Total ({parts.length})</span>
-                          <span className="font-mono-tabular font-medium text-[#1E3A8A]">
-                            {formatBDT(quotation.parts_total)}
-                          </span>
-                        </div>
-                        <div className="flex justify-between border-t border-[#BFDBFE] pt-2 font-bold text-[#1E3A8A]">
-                          <span>Total Amount</span>
-                          <span className="font-mono-tabular">
-                            {formatBDT(quotation.total_amount)}
-                          </span>
-                        </div>
-                        <div className="pt-1 text-xs text-[#475569]">
-                          Customer Approved:{' '}
-                          <span className="font-semibold text-[#1E3A8A]">
-                            {quotation.approved ? 'Yes' : 'No'}
-                          </span>
-                        </div>
+                    <p className="mt-3 text-sm font-semibold text-[#1E3A8A]">{d.reason}</p>
+
+                    <p className="mt-1 text-xs text-[#475569]">
+                      Raised by: {d.raised_by_name || d.raised_by}{' '}
+                      {d.raised_by_email ? `(${d.raised_by_email})` : ''}
+                    </p>
+
+                    {d.resolution_notes && (
+                      <div className="mt-3 rounded-md border border-[#BFDBFE] bg-[#EFF6FF] p-3 text-xs text-[#1E3A8A]">
+                        <strong>Resolution Notes:</strong> {d.resolution_notes}
                       </div>
-                    ) : (
-                      <p className="mt-2 text-xs text-[#475569]">
-                        No quotation was submitted for this booking.
-                      </p>
                     )}
                   </div>
 
-                  <div className="rounded-md border border-[#BFDBFE] bg-white p-4">
-                    <div className="text-xs font-semibold uppercase tracking-wide text-[#1E3A8A]">
-                      Audit &amp; Parts Log
+                  {isOpen && (
+                    <div className="flex shrink-0 items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => openModal(d, 'resolved')}
+                        className="cursor-pointer rounded-md bg-[#16A34A] px-3.5 py-2 text-xs font-semibold text-white hover:bg-green-700"
+                      >
+                        Resolve
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openModal(d, 'rejected')}
+                        className="cursor-pointer rounded-md border border-red-200 bg-white px-3.5 py-2 text-xs font-semibold text-[#DC2626] hover:bg-red-50"
+                      >
+                        Reject
+                      </button>
                     </div>
-                    <dl className="mt-3 space-y-1.5 text-xs">
-                      <div className="flex justify-between gap-2">
-                        <dt className="text-[#475569]">Customer ID</dt>
-                        <dd className="font-mono-tabular text-[#1E3A8A]">
-                          {booking.customer_id}
-                        </dd>
-                      </div>
-                      <div className="flex justify-between gap-2">
-                        <dt className="text-[#475569]">Technician ID</dt>
-                        <dd className="font-mono-tabular text-[#1E3A8A]">
-                          {booking.tech_id || 'Unassigned'}
-                        </dd>
-                      </div>
-                      <div className="flex justify-between gap-2">
-                        <dt className="text-[#475569]">Address</dt>
-                        <dd className="text-right text-[#1E3A8A]">
-                          {booking.street_address}
-                          {booking.landmark ? ` (${booking.landmark})` : ''}
-                        </dd>
-                      </div>
-                    </dl>
-
-                    {parts.length > 0 && (
-                      <div className="mt-3 border-t border-[#BFDBFE] pt-2">
-                        <div className="text-[11px] font-semibold uppercase tracking-wide text-[#475569]">
-                          Parts Attached
-                        </div>
-                        <ul className="mt-1.5 space-y-1 text-xs">
-                          {parts.map((part, idx) => (
-                            <li
-                              key={`${part.part_id}-${idx}`}
-                              className="flex items-center justify-between text-[#1E3A8A]"
-                            >
-                              <span>
-                                {part.part_name} ({part.brand})
-                              </span>
-                              <span className="font-mono-tabular text-[#475569]">
-                                {formatBDT(part.unit_price_standard)} ·{' '}
-                                {part.pickup_status || 'pending'}
-                              </span>
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
-                    )}
-                  </div>
+                  )}
                 </div>
-              </article>
+              </div>
             );
-          })
-        )}
-      </section>
-    </main>
+          })}
+        </div>
+      )}
+
+      {/* Resolve / Reject Modal */}
+      {activeDispute && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+          <div className="w-full max-w-md rounded-xl border border-[#BFDBFE] bg-white p-6">
+            <div className="flex items-center justify-between">
+              <h2 className="text-lg font-bold text-[#1E3A8A]">
+                {decision === 'resolved' ? 'Resolve Dispute' : 'Reject Dispute'}
+              </h2>
+              <button
+                type="button"
+                onClick={() => setActiveDispute(null)}
+                aria-label="Close dispute modal"
+                className="cursor-pointer rounded p-1 text-[#475569] hover:bg-[#EFF6FF]"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleResolveSubmit} className="mt-4 space-y-4">
+              <div>
+                <span className="block text-xs font-medium uppercase text-[#475569]">
+                  Decision
+                </span>
+                <div className="mt-1.5 grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setDecision('resolved')}
+                    className={`cursor-pointer rounded-md border px-3 py-2 text-sm font-semibold ${
+                      decision === 'resolved'
+                        ? 'border-[#16A34A] bg-green-50 text-[#16A34A]'
+                        : 'border-[#BFDBFE] bg-white text-[#475569]'
+                    }`}
+                  >
+                    Resolve
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDecision('rejected')}
+                    className={`cursor-pointer rounded-md border px-3 py-2 text-sm font-semibold ${
+                      decision === 'rejected'
+                        ? 'border-[#DC2626] bg-red-50 text-[#DC2626]'
+                        : 'border-[#BFDBFE] bg-white text-[#475569]'
+                    }`}
+                  >
+                    Reject
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="admin-resolution-notes"
+                  className="block text-sm font-medium text-[#1E3A8A]"
+                >
+                  Resolution Notes
+                </label>
+                <textarea
+                  id="admin-resolution-notes"
+                  rows={3}
+                  value={resolutionNotes}
+                  onChange={(e) => setResolutionNotes(e.target.value)}
+                  placeholder="Enter admin resolution summary..."
+                  className="mt-1.5 w-full rounded-md border border-[#BFDBFE] bg-white px-3 py-2 text-sm text-[#1E3A8A] focus:border-[#1E40AF] focus:outline-none"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setActiveDispute(null)}
+                  className="cursor-pointer rounded-md border border-[#BFDBFE] bg-white px-4 py-2 text-sm font-medium text-[#475569]"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className={`cursor-pointer rounded-md px-4 py-2 text-sm font-semibold text-white disabled:opacity-60 ${
+                    decision === 'resolved'
+                      ? 'bg-[#16A34A] hover:bg-green-700'
+                      : 'bg-[#DC2626] hover:bg-red-700'
+                  }`}
+                >
+                  {submitting ? 'Saving...' : 'Confirm'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
   );
 }
