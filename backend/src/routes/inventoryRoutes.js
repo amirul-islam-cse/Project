@@ -4,9 +4,11 @@ const {
   listParts,
   createPart,
   updatePart,
-  listPartnerShops,
-  createPartnerShop,
-  verifyPartnerShopVoucher,
+  listRequisitions,
+  createRequisition,
+  resolveRequisition,
+  consumeRequisition,
+  getFieldStock,
 } = require('../controllers/inventoryController');
 
 const router = express.Router();
@@ -15,18 +17,36 @@ router.get('/parts', listParts);
 router.post('/parts', authenticateJWT, authorizeRoles('inventory_manager', 'admin'), createPart);
 router.put('/parts/:id', authenticateJWT, authorizeRoles('inventory_manager', 'admin'), updatePart);
 
-router.get('/partner-shops', authenticateJWT, listPartnerShops);
-router.post(
-  '/partner-shops',
-  authenticateJWT,
-  authorizeRoles('inventory_manager', 'admin'),
-  createPartnerShop
-);
-router.post(
-  '/partner-shops/voucher/verify',
+router.get(
+  '/requisitions',
   authenticateJWT,
   authorizeRoles('technician', 'inventory_manager', 'admin'),
-  verifyPartnerShopVoucher
+  listRequisitions
+);
+router.post(
+  '/requisitions',
+  authenticateJWT,
+  authorizeRoles('technician'),
+  createRequisition
+);
+router.patch(
+  '/requisitions/:id/resolve',
+  authenticateJWT,
+  authorizeRoles('inventory_manager', 'admin'),
+  resolveRequisition
+);
+router.post(
+  '/requisitions/:id/consume',
+  authenticateJWT,
+  authorizeRoles('technician'),
+  consumeRequisition
+);
+
+router.get(
+  '/field-stock',
+  authenticateJWT,
+  authorizeRoles('technician'),
+  getFieldStock
 );
 
 module.exports = router;

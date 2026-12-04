@@ -1,36 +1,26 @@
 const pool = require('../config/db');
-const { isSlotAvailable } = require('../services/scheduleService');
 const { handlePgError } = require('../utils/errors');
-
-const EMERGENCY_SLA_MINUTES = 15;
-
-function stripOtp(booking) {
-  if (!booking) return booking;
-  const { completion_otp, ...rest } = booking;
-  return rest;
-}
 
 /**
  * GET /api/admin/technicians/pending
- * Lists unverified technician profiles joined with user details.
+ * Lists technician profiles with verification_status = 'pending' joined with user details.
  */
 async function listPendingTechnicians(req, res) {
   try {
     const { rows } = await pool.query(
       `SELECT
-         tp.tech_id,
+         tp.technician_id,
          u.full_name,
          u.email,
          u.phone,
-         tp.operating_area,
-         tp.skills,
-         tp.nid_number,
-         tp.document_url,
-         tp.is_verified,
+         tp.verification_status,
+         tp.is_online,
+         tp.rating_avg,
+         tp.rating_count,
          u.created_at
        FROM technician_profiles tp
-       JOIN users u ON u.user_id = tp.tech_id
-       WHERE tp.is_verified = false
+       JOIN users u ON u.id = tp.technician_id
+       WHERE tp.verification_status = 'pending'
        ORDER BY u.created_at ASC`
     );
 
@@ -42,22 +32,26 @@ async function listPendingTechnicians(req, res) {
 
 /**
  * PATCH /api/admin/technicians/:id/verify
- * Approves or rejects a technician's verification status.
+ * Sets a technician's verification_status to 'verified' or 'rejected'.
  */
 async function verifyTechnician(req, res) {
   try {
-    const { is_verified } = req.body || {};
+    const { verification_status } = req.body || {};
 
-    if (typeof is_verified !== 'boolean') {
-      return res.status(400).json({ error: 'is_verified must be a boolean' });
+    if (!['verified', 'rejected'].includes(verification_status)) {
+      return res.status(400).json({
+        error: "verification_status must be 'verified' or 'rejected'",
+      });
     }
 
     const { rows } = await pool.query(
       `UPDATE technician_profiles
-       SET is_verified = $1
-       WHERE tech_id = $2
+       SET verification_status = $1,
+           verified_by = $2,
+           verified_at = NOW()
+       WHERE technician_id = $3
        RETURNING *`,
-      [is_verified, req.params.id]
+      [verification_status, req.user.user_id, req.params.id]
     );
 
     if (rows.length === 0) {
@@ -71,124 +65,71 @@ async function verifyTechnician(req, res) {
 }
 
 /**
- * GET /api/admin/emergency-queue
- * Lists bookings in admin_queue ordered oldest-first with 15-minute SLA metadata.
- */
-async function listEmergencyQueue(req, res) {
-  try {
-    const { rows } = await pool.query(
-      `SELECT *
-       FROM bookings
-       WHERE status = 'admin_queue'
-       ORDER BY created_at ASC`
-    );
-
-    const nowMs = Date.now();
-    const bookings = rows.map((row) => {
-      const createdMs = new Date(row.created_at).getTime();
-      const hasValidCreated = !Number.isNaN(createdMs);
-      const deadlineMs = hasValidCreated
-        ? createdMs + EMERGENCY_SLA_MINUTES * 60 * 1000
-        : null;
-
-      return {
-        ...stripOtp(row),
-        sla_minutes: EMERGENCY_SLA_MINUTES,
-        sla_deadline: deadlineMs !== null ? new Date(deadlineMs).toISOString() : null,
-        minutes_in_queue: hasValidCreated
-          ? Math.max(0, Math.floor((nowMs - createdMs) / 60000))
-          : null,
-        is_sla_breached: deadlineMs !== null ? nowMs > deadlineMs : false,
-      };
-    });
-
-    return res.status(200).json({ bookings });
-  } catch (err) {
-    return handlePgError(err, res, 'List emergency queue error');
-  }
-}
-
-/**
- * POST /api/admin/reassign-booking
- * Atomically reassigns an admin_queue booking to an available verified technician.
- */
-async function reassignEmergencyBooking(req, res) {
-  try {
-    const { booking_id, new_tech_id } = req.body || {};
-
-    if (typeof booking_id !== 'string' || !booking_id.trim()) {
-      return res.status(400).json({ error: 'booking_id is required' });
-    }
-
-    if (typeof new_tech_id !== 'string' || !new_tech_id.trim()) {
-      return res.status(400).json({ error: 'new_tech_id is required' });
-    }
-
-    const trimmedBookingId = booking_id.trim();
-    const trimmedTechId = new_tech_id.trim();
-
-    const { rows: existingRows } = await pool.query(
-      'SELECT * FROM bookings WHERE booking_id = $1',
-      [trimmedBookingId]
-    );
-
-    if (existingRows.length === 0) {
-      return res.status(404).json({ error: 'Booking not found' });
-    }
-
-    const booking = existingRows[0];
-    if (booking.status !== 'admin_queue') {
-      return res.status(400).json({ error: 'Booking is not in admin_queue status' });
-    }
-
-    const available = await isSlotAvailable(trimmedTechId, booking.scheduled_slot);
-    if (!available) {
-      return res.status(409).json({ error: 'Selected technician is not available for this slot' });
-    }
-
-    const { rows } = await pool.query(
-      `UPDATE bookings
-       SET tech_id = $1, status = 'assigned'
-       WHERE booking_id = $2 AND status = 'admin_queue'
-       RETURNING *`,
-      [trimmedTechId, trimmedBookingId]
-    );
-
-    if (rows.length === 0) {
-      return res.status(409).json({ error: 'Booking status changed concurrently' });
-    }
-
-    return res.status(200).json({ booking: stripOtp(rows[0]) });
-  } catch (err) {
-    if (err && err.code === '23505') {
-      return res.status(409).json({ error: 'Slot is not available' });
-    }
-    return handlePgError(err, res, 'Admin reassign booking error');
-  }
-}
-
-/**
  * GET /api/admin/disputes
- * Lists bookings currently in disputed status (e.g., locked after 3 failed OTP attempts).
+ * Lists disputes joined with bookings (booking_code) and users (raised_by).
  */
 async function listDisputes(req, res) {
   try {
     const { rows } = await pool.query(
-      `SELECT *
-       FROM bookings
-       WHERE status = 'disputed'
-       ORDER BY created_at DESC`
+      `SELECT
+         d.*,
+         b.booking_code,
+         b.status AS booking_status,
+         u.full_name AS raised_by_name,
+         u.email AS raised_by_email
+       FROM disputes d
+       JOIN bookings b ON b.id = d.booking_id
+       JOIN users u ON u.id = d.raised_by
+       ORDER BY d.created_at DESC`
     );
 
-    return res.status(200).json({ bookings: rows.map(stripOtp) });
+    return res.status(200).json({ disputes: rows });
   } catch (err) {
     return handlePgError(err, res, 'List disputes error');
   }
 }
 
 /**
+ * PATCH /api/admin/disputes/:id/resolve
+ * Resolves or rejects a dispute with resolution_notes.
+ */
+async function resolveDispute(req, res) {
+  try {
+    const { status, resolution_notes = null } = req.body || {};
+
+    if (!['resolved', 'rejected'].includes(status)) {
+      return res.status(400).json({ error: "status must be 'resolved' or 'rejected'" });
+    }
+
+    const normalizedNotes =
+      typeof resolution_notes === 'string' && resolution_notes.trim()
+        ? resolution_notes.trim()
+        : null;
+
+    const { rows } = await pool.query(
+      `UPDATE disputes
+       SET status = $1,
+           resolution_notes = $2,
+           resolved_by = $3,
+           resolved_at = NOW()
+       WHERE id = $4
+       RETURNING *`,
+      [status, normalizedNotes, req.user.user_id, req.params.id]
+    );
+
+    if (rows.length === 0) {
+      return res.status(404).json({ error: 'Dispute not found' });
+    }
+
+    return res.status(200).json({ dispute: rows[0] });
+  } catch (err) {
+    return handlePgError(err, res, 'Resolve dispute error');
+  }
+}
+
+/**
  * GET /api/admin/analytics/revenue
- * Returns platform booking, revenue, commission, technician, and queue metrics.
+ * Aggregates bookings, paid invoices, verified active technicians, and open disputes.
  */
 async function getRevenueAnalytics(req, res) {
   try {
@@ -196,14 +137,17 @@ async function getRevenueAnalytics(req, res) {
       `SELECT
          COUNT(*)::int AS total_bookings,
          COUNT(*) FILTER (WHERE status = 'paid')::int AS paid_bookings,
-         COUNT(*) FILTER (WHERE status = 'admin_queue')::int AS emergency_queue_count
+         COUNT(*) FILTER (WHERE status = 'completed')::int AS completed_bookings,
+         COUNT(*) FILTER (WHERE status = 'pending_dispatch')::int AS pending_dispatch_count
        FROM bookings`
     );
 
     const { rows: invoiceStats } = await pool.query(
       `SELECT
          COALESCE(SUM(total_amount), 0) AS total_revenue,
-         COALESCE(SUM(platform_commission), 0) AS total_commission
+         COALESCE(SUM(labor_fee), 0) AS total_labor,
+         COALESCE(SUM(parts_total), 0) AS total_parts,
+         COALESCE(SUM(tax_amount), 0) AS total_tax
        FROM invoices
        WHERE payment_status = 'paid'`
     );
@@ -211,21 +155,32 @@ async function getRevenueAnalytics(req, res) {
     const { rows: techStats } = await pool.query(
       `SELECT COUNT(*)::int AS active_technicians
        FROM technician_profiles tp
-       JOIN users u ON u.user_id = tp.tech_id
-       WHERE tp.is_verified = true AND u.is_active = true`
+       JOIN users u ON u.id = tp.technician_id
+       WHERE tp.verification_status = 'verified' AND u.is_active = true`
+    );
+
+    const { rows: disputeStats } = await pool.query(
+      `SELECT COUNT(*)::int AS open_disputes
+       FROM disputes
+       WHERE status = 'open'`
     );
 
     const bStats = bookingStats[0] || {};
     const iStats = invoiceStats[0] || {};
     const tStats = techStats[0] || {};
+    const dStats = disputeStats[0] || {};
 
     return res.status(200).json({
       total_bookings: Number(bStats.total_bookings || 0),
       paid_bookings: Number(bStats.paid_bookings || 0),
+      completed_bookings: Number(bStats.completed_bookings || 0),
+      pending_dispatch_count: Number(bStats.pending_dispatch_count || 0),
       total_revenue: Number(iStats.total_revenue || 0),
-      total_commission: Number(iStats.total_commission || 0),
+      total_labor: Number(iStats.total_labor || 0),
+      total_parts: Number(iStats.total_parts || 0),
+      total_tax: Number(iStats.total_tax || 0),
       active_technicians: Number(tStats.active_technicians || 0),
-      emergency_queue_count: Number(bStats.emergency_queue_count || 0),
+      open_disputes: Number(dStats.open_disputes || 0),
     });
   } catch (err) {
     return handlePgError(err, res, 'Get revenue analytics error');
@@ -235,8 +190,7 @@ async function getRevenueAnalytics(req, res) {
 module.exports = {
   listPendingTechnicians,
   verifyTechnician,
-  listEmergencyQueue,
-  reassignEmergencyBooking,
   listDisputes,
+  resolveDispute,
   getRevenueAnalytics,
 };

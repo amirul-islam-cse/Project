@@ -1,74 +1,34 @@
-const jwt = require('jsonwebtoken');
 const pool = require('../config/db');
-const { JWT_SECRET } = require('../config/env');
 const { handlePgError } = require('../utils/errors');
-
-const VALID_BOOKING_VOUCHER_STATUSES = ['quote_approved', 'parts_pickup'];
-const VALID_PICKUP_STATUSES = ['collected', 'returned'];
-
-function getOptionalUser(req) {
-  const authHeader = req.headers.authorization;
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    return null;
-  }
-  const token = authHeader.slice(7).trim();
-  if (!token) {
-    return null;
-  }
-  try {
-    const decoded = jwt.verify(token, JWT_SECRET);
-    return { user_id: decoded.user_id, role: decoded.role };
-  } catch (err) {
-    return null;
-  }
-}
 
 function isNonEmptyString(value) {
   return typeof value === 'string' && value.trim().length > 0;
 }
 
-function validateNonNegativeNumber(value, fieldName, { integer = false } = {}) {
-  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
-    return `${fieldName} must be a non-negative number`;
+function validateNonNegativeNumber(value, fieldName, { integer = false, min = 0 } = {}) {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < min) {
+    return `${fieldName} must be a number >= ${min}`;
   }
   if (integer && !Number.isInteger(value)) {
-    return `${fieldName} must be a non-negative integer`;
+    return `${fieldName} must be an integer >= ${min}`;
   }
   return null;
 }
 
 /**
  * GET /api/inventory/parts
- * Searchable parts catalog. Returns active parts unless includeInactive=true by inventory_manager/admin.
+ * Searchable parts catalog (?search=&maxPrice=).
  */
 async function listParts(req, res) {
   try {
-    const { category, brand, search, maxPrice, includeInactive } = req.query || {};
-    const optionalUser = getOptionalUser(req);
-    const isPrivileged =
-      optionalUser && ['inventory_manager', 'admin'].includes(optionalUser.role);
-
+    const { search, maxPrice } = req.query || {};
     const conditions = [];
     const params = [];
-
-    if (!(includeInactive === 'true' && isPrivileged)) {
-      conditions.push('is_active = true');
-    }
-
-    if (isNonEmptyString(category)) {
-      params.push(category.trim());
-      conditions.push(`LOWER(category) = LOWER($${params.length})`);
-    }
-
-    if (isNonEmptyString(brand)) {
-      params.push(brand.trim());
-      conditions.push(`LOWER(brand) = LOWER($${params.length})`);
-    }
 
     if (isNonEmptyString(search)) {
       params.push(`%${search.trim()}%`);
       const idx = params.length;
-      conditions.push(`(part_name ILIKE $${idx} OR sku_code ILIKE $${idx} OR brand ILIKE $${idx})`);
+      conditions.push(`(name ILIKE $${idx} OR sku ILIKE $${idx})`);
     }
 
     if (maxPrice !== undefined && maxPrice !== '') {
@@ -77,12 +37,15 @@ async function listParts(req, res) {
         return res.status(400).json({ error: 'maxPrice must be a non-negative number' });
       }
       params.push(parsedMax);
-      conditions.push(`unit_price_standard <= $${params.length}`);
+      conditions.push(`unit_price <= $${params.length}`);
     }
 
     const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
     const { rows } = await pool.query(
-      `SELECT * FROM inventory ${whereClause} ORDER BY part_name ASC`,
+      `SELECT id, sku, name, unit_price, warehouse_stock_qty, reorder_threshold, updated_by, updated_at
+       FROM parts_inventory
+       ${whereClause}
+       ORDER BY name ASC`,
       params
     );
 
@@ -94,32 +57,33 @@ async function listParts(req, res) {
 
 /**
  * POST /api/inventory/parts
- * Creates a new SKU in inventory (inventory_manager, admin).
+ * Creates a new SKU in parts_inventory (inventory_manager, admin).
  */
 async function createPart(req, res) {
   try {
     const {
-      part_name,
-      sku_code,
-      category,
-      brand,
-      stock_quantity = 0,
-      unit_price_standard,
+      sku,
+      name,
+      unit_price,
+      warehouse_stock_qty = 0,
       reorder_threshold = 5,
     } = req.body || {};
 
-    for (const [field, val] of Object.entries({ part_name, sku_code, category, brand })) {
-      if (!isNonEmptyString(val)) {
-        return res.status(400).json({ error: `${field} is required` });
-      }
+    if (!isNonEmptyString(sku)) {
+      return res.status(400).json({ error: 'sku is required' });
+    }
+    if (!isNonEmptyString(name)) {
+      return res.status(400).json({ error: 'name is required' });
     }
 
-    const priceErr = validateNonNegativeNumber(unit_price_standard, 'unit_price_standard');
+    const priceErr = validateNonNegativeNumber(unit_price, 'unit_price');
     if (priceErr) {
       return res.status(400).json({ error: priceErr });
     }
 
-    const stockErr = validateNonNegativeNumber(stock_quantity, 'stock_quantity', { integer: true });
+    const stockErr = validateNonNegativeNumber(warehouse_stock_qty, 'warehouse_stock_qty', {
+      integer: true,
+    });
     if (stockErr) {
       return res.status(400).json({ error: stockErr });
     }
@@ -132,26 +96,25 @@ async function createPart(req, res) {
     }
 
     const { rows } = await pool.query(
-      `INSERT INTO inventory (
-        part_name, sku_code, category, brand, stock_quantity, unit_price_standard, reorder_threshold
-      )
-      VALUES ($1, $2, $3, $4, $5, $6, $7)
-      RETURNING *`,
+      `INSERT INTO parts_inventory (
+         sku, name, unit_price, warehouse_stock_qty, reorder_threshold, updated_by
+       )
+       VALUES ($1, $2, $3, $4, $5, $6)
+       RETURNING id, sku, name, unit_price, warehouse_stock_qty, reorder_threshold, updated_by, updated_at`,
       [
-        part_name.trim(),
-        sku_code.trim(),
-        category.trim(),
-        brand.trim(),
-        stock_quantity,
-        unit_price_standard,
+        sku.trim(),
+        name.trim(),
+        unit_price,
+        warehouse_stock_qty,
         reorder_threshold,
+        req.user.user_id,
       ]
     );
 
     return res.status(201).json({ part: rows[0] });
   } catch (err) {
     if (err.code === '23505') {
-      return res.status(409).json({ error: 'A part with this sku_code already exists' });
+      return res.status(409).json({ error: 'A part with this sku already exists' });
     }
     return handlePgError(err, res, 'Create part error');
   }
@@ -159,7 +122,7 @@ async function createPart(req, res) {
 
 /**
  * PUT /api/inventory/parts/:id
- * Updates stock, pricing, metadata, or is_active for a SKU (inventory_manager, admin).
+ * Updates SKU, name, unit_price, warehouse_stock_qty, or reorder_threshold (inventory_manager, admin).
  */
 async function updatePart(req, res) {
   try {
@@ -167,8 +130,7 @@ async function updatePart(req, res) {
     const updates = [];
     const params = [];
 
-    const stringFields = ['part_name', 'sku_code', 'category', 'brand'];
-    for (const field of stringFields) {
+    for (const field of ['sku', 'name']) {
       if (body[field] !== undefined) {
         if (!isNonEmptyString(body[field])) {
           return res.status(400).json({ error: `${field} must be a non-empty string` });
@@ -178,20 +140,20 @@ async function updatePart(req, res) {
       }
     }
 
-    if (body.stock_quantity !== undefined) {
-      const errMsg = validateNonNegativeNumber(body.stock_quantity, 'stock_quantity', {
+    if (body.unit_price !== undefined) {
+      const errMsg = validateNonNegativeNumber(body.unit_price, 'unit_price');
+      if (errMsg) return res.status(400).json({ error: errMsg });
+      params.push(body.unit_price);
+      updates.push(`unit_price = $${params.length}`);
+    }
+
+    if (body.warehouse_stock_qty !== undefined) {
+      const errMsg = validateNonNegativeNumber(body.warehouse_stock_qty, 'warehouse_stock_qty', {
         integer: true,
       });
       if (errMsg) return res.status(400).json({ error: errMsg });
-      params.push(body.stock_quantity);
-      updates.push(`stock_quantity = $${params.length}`);
-    }
-
-    if (body.unit_price_standard !== undefined) {
-      const errMsg = validateNonNegativeNumber(body.unit_price_standard, 'unit_price_standard');
-      if (errMsg) return res.status(400).json({ error: errMsg });
-      params.push(body.unit_price_standard);
-      updates.push(`unit_price_standard = $${params.length}`);
+      params.push(body.warehouse_stock_qty);
+      updates.push(`warehouse_stock_qty = $${params.length}`);
     }
 
     if (body.reorder_threshold !== undefined) {
@@ -203,23 +165,21 @@ async function updatePart(req, res) {
       updates.push(`reorder_threshold = $${params.length}`);
     }
 
-    if (body.is_active !== undefined) {
-      if (typeof body.is_active !== 'boolean') {
-        return res.status(400).json({ error: 'is_active must be a boolean' });
-      }
-      params.push(body.is_active);
-      updates.push(`is_active = $${params.length}`);
-    }
-
     if (updates.length === 0) {
       return res.status(400).json({ error: 'No valid fields provided for update' });
     }
 
+    params.push(req.user.user_id);
+    updates.push(`updated_by = $${params.length}`);
     updates.push('updated_at = NOW()');
+
     params.push(req.params.id);
 
     const { rows } = await pool.query(
-      `UPDATE inventory SET ${updates.join(', ')} WHERE part_id = $${params.length} RETURNING *`,
+      `UPDATE parts_inventory
+       SET ${updates.join(', ')}
+       WHERE id = $${params.length}
+       RETURNING id, sku, name, unit_price, warehouse_stock_qty, reorder_threshold, updated_by, updated_at`,
       params
     );
 
@@ -230,143 +190,300 @@ async function updatePart(req, res) {
     return res.status(200).json({ part: rows[0] });
   } catch (err) {
     if (err.code === '23505') {
-      return res.status(409).json({ error: 'A part with this sku_code already exists' });
+      return res.status(409).json({ error: 'A part with this sku already exists' });
     }
     return handlePgError(err, res, 'Update part error');
   }
 }
 
 /**
- * GET /api/inventory/partner-shops
- * Lists active partner shops, optionally filtered by area (authenticated).
+ * GET /api/inventory/requisitions
+ * Lists part requisitions (technician sees own, inventory_manager/admin see all).
  */
-async function listPartnerShops(req, res) {
+async function listRequisitions(req, res) {
   try {
-    const { area } = req.query || {};
-    const conditions = ['is_active = true'];
+    const conditions = [];
     const params = [];
 
-    if (isNonEmptyString(area)) {
-      params.push(area.trim());
-      conditions.push(`LOWER(area) = LOWER($${params.length})`);
+    if (req.user.role === 'technician') {
+      params.push(req.user.user_id);
+      conditions.push(`pr.technician_id = $${params.length}`);
     }
 
+    const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
     const { rows } = await pool.query(
-      `SELECT * FROM partner_shops WHERE ${conditions.join(' AND ')} ORDER BY shop_name ASC`,
+      `SELECT
+         pr.*,
+         pi.sku,
+         pi.name AS part_name,
+         pi.unit_price,
+         b.booking_code,
+         b.status AS booking_status
+       FROM part_requisitions pr
+       JOIN parts_inventory pi ON pi.id = pr.part_id
+       JOIN bookings b ON b.id = pr.booking_id
+       ${whereClause}
+       ORDER BY pr.requested_at DESC`,
       params
     );
 
-    return res.status(200).json({ partner_shops: rows });
+    return res.status(200).json({ requisitions: rows });
   } catch (err) {
-    return handlePgError(err, res, 'List partner shops error');
+    return handlePgError(err, res, 'List requisitions error');
   }
 }
 
 /**
- * POST /api/inventory/partner-shops
- * Creates a new partner shop (inventory_manager, admin).
+ * POST /api/inventory/requisitions
+ * Creates a pending part requisition for an assigned booking (technician).
  */
-async function createPartnerShop(req, res) {
+async function createRequisition(req, res) {
   try {
-    const { shop_name, area, location_address, contact_phone } = req.body || {};
+    const { booking_id, part_id, quantity } = req.body || {};
 
-    for (const [field, val] of Object.entries({
-      shop_name,
-      area,
-      location_address,
-      contact_phone,
-    })) {
-      if (!isNonEmptyString(val)) {
-        return res.status(400).json({ error: `${field} is required` });
-      }
+    if (!isNonEmptyString(booking_id)) {
+      return res.status(400).json({ error: 'booking_id is required' });
+    }
+    if (!isNonEmptyString(part_id)) {
+      return res.status(400).json({ error: 'part_id is required' });
     }
 
-    const { rows } = await pool.query(
-      `INSERT INTO partner_shops (shop_name, area, location_address, contact_phone)
-       VALUES ($1, $2, $3, $4)
-       RETURNING *`,
-      [shop_name.trim(), area.trim(), location_address.trim(), contact_phone.trim()]
-    );
-
-    return res.status(201).json({ partner_shop: rows[0] });
-  } catch (err) {
-    return handlePgError(err, res, 'Create partner shop error');
-  }
-}
-
-/**
- * POST /api/inventory/partner-shops/voucher/verify
- * Verifies booking is in quote_approved or parts_pickup and marks parts pickup_status
- * as collected or returned with partner_shop_id on the booking.
- */
-async function verifyPartnerShopVoucher(req, res) {
-  try {
-    const { booking_id, partner_shop_id, pickup_status = 'collected' } = req.body || {};
-
-    if (!isNonEmptyString(booking_id) || !isNonEmptyString(partner_shop_id)) {
-      return res.status(400).json({ error: 'booking_id and partner_shop_id are required' });
+    const qtyErr = validateNonNegativeNumber(quantity, 'quantity', { integer: true, min: 1 });
+    if (qtyErr) {
+      return res.status(400).json({ error: qtyErr });
     }
 
-    if (!VALID_PICKUP_STATUSES.includes(pickup_status)) {
-      return res
-        .status(400)
-        .json({ error: "pickup_status must be 'collected' or 'returned'" });
-    }
-
-    const bookingResult = await pool.query(
-      'SELECT * FROM bookings WHERE booking_id = $1',
+    const bookingRes = await pool.query(
+      'SELECT id, technician_id FROM bookings WHERE id = $1',
       [booking_id.trim()]
     );
-
-    if (bookingResult.rows.length === 0) {
+    if (bookingRes.rows.length === 0) {
       return res.status(404).json({ error: 'Booking not found' });
     }
-
-    const booking = bookingResult.rows[0];
-
-    if (req.user.role === 'technician' && booking.tech_id !== req.user.user_id) {
-      return res.status(403).json({ error: 'Forbidden: booking is not assigned to this technician' });
+    if (bookingRes.rows[0].technician_id !== req.user.user_id) {
+      return res.status(403).json({ error: 'Forbidden: you are not assigned to this booking' });
     }
 
-    if (!VALID_BOOKING_VOUCHER_STATUSES.includes(booking.status)) {
-      return res.status(400).json({
-        error: 'Booking must be in quote_approved or parts_pickup status to verify voucher',
-      });
-    }
-
-    const shopResult = await pool.query(
-      'SELECT shop_id, is_active FROM partner_shops WHERE shop_id = $1 AND is_active = true',
-      [partner_shop_id.trim()]
+    const partRes = await pool.query(
+      'SELECT id FROM parts_inventory WHERE id = $1',
+      [part_id.trim()]
     );
-
-    if (shopResult.rows.length === 0) {
-      return res.status(404).json({ error: 'Active partner shop not found' });
-    }
-
-    let updatedQuotation = booking.quotation;
-    if (booking.quotation && Array.isArray(booking.quotation.parts)) {
-      updatedQuotation = {
-        ...booking.quotation,
-        parts: booking.quotation.parts.map((part) => ({
-          ...part,
-          pickup_status,
-        })),
-      };
+    if (partRes.rows.length === 0) {
+      return res.status(404).json({ error: 'Part not found' });
     }
 
     const { rows } = await pool.query(
-      `UPDATE bookings
-       SET partner_shop_id = $1,
-           quotation = $2::jsonb
-       WHERE booking_id = $3
+      `INSERT INTO part_requisitions (booking_id, technician_id, part_id, quantity, status)
+       VALUES ($1, $2, $3, $4, 'pending')
        RETURNING *`,
-      [partner_shop_id.trim(), updatedQuotation ? JSON.stringify(updatedQuotation) : null, booking.booking_id]
+      [booking_id.trim(), req.user.user_id, part_id.trim(), quantity]
     );
 
-    const { completion_otp, ...sanitizedBooking } = rows[0];
-    return res.status(200).json({ booking: sanitizedBooking });
+    return res.status(201).json({ requisition: rows[0] });
   } catch (err) {
-    return handlePgError(err, res, 'Verify voucher error');
+    return handlePgError(err, res, 'Create requisition error');
+  }
+}
+
+/**
+ * PATCH /api/inventory/requisitions/:id/resolve
+ * Approves or rejects a pending part requisition (inventory_manager, admin).
+ * On approval: verifies & deducts warehouse stock, upserts technician_field_stock.
+ */
+async function resolveRequisition(req, res) {
+  let client;
+  try {
+    const { action } = req.body || {};
+    if (!['approved', 'rejected'].includes(action)) {
+      return res.status(400).json({ error: "action must be 'approved' or 'rejected'" });
+    }
+
+    client = await pool.connect();
+    await client.query('BEGIN');
+
+    const { rows: reqRows } = await client.query(
+      'SELECT * FROM part_requisitions WHERE id = $1 FOR UPDATE',
+      [req.params.id]
+    );
+    if (reqRows.length === 0) {
+      const notFoundErr = new Error('Requisition not found');
+      notFoundErr.statusCode = 404;
+      throw notFoundErr;
+    }
+
+    const requisition = reqRows[0];
+    if (requisition.status !== 'pending') {
+      const conflictErr = new Error(`Requisition is already ${requisition.status}`);
+      conflictErr.statusCode = 409;
+      throw conflictErr;
+    }
+
+    if (action === 'rejected') {
+      const { rows: updatedRows } = await client.query(
+        `UPDATE part_requisitions
+         SET status = 'rejected', approved_by = $1, resolved_at = NOW()
+         WHERE id = $2
+         RETURNING *`,
+        [req.user.user_id, requisition.id]
+      );
+      await client.query('COMMIT');
+      return res.status(200).json({ requisition: updatedRows[0] });
+    }
+
+    const { rows: partRows } = await client.query(
+      'SELECT id, warehouse_stock_qty FROM parts_inventory WHERE id = $1 FOR UPDATE',
+      [requisition.part_id]
+    );
+    if (partRows.length === 0) {
+      const partNotFoundErr = new Error('Part not found');
+      partNotFoundErr.statusCode = 404;
+      throw partNotFoundErr;
+    }
+
+    if (Number(partRows[0].warehouse_stock_qty) < Number(requisition.quantity)) {
+      const stockErr = new Error('Insufficient warehouse stock');
+      stockErr.statusCode = 409;
+      throw stockErr;
+    }
+
+    await client.query(
+      `UPDATE parts_inventory
+       SET warehouse_stock_qty = warehouse_stock_qty - $1,
+           updated_by = $2,
+           updated_at = NOW()
+       WHERE id = $3`,
+      [requisition.quantity, req.user.user_id, requisition.part_id]
+    );
+
+    await client.query(
+      `INSERT INTO technician_field_stock (technician_id, part_id, assigned_qty, consumed_qty, updated_at)
+       VALUES ($1, $2, $3, 0, NOW())
+       ON CONFLICT (technician_id, part_id)
+       DO UPDATE SET assigned_qty = technician_field_stock.assigned_qty + EXCLUDED.assigned_qty,
+                     updated_at = NOW()`,
+      [requisition.technician_id, requisition.part_id, requisition.quantity]
+    );
+
+    const { rows: updatedRows } = await client.query(
+      `UPDATE part_requisitions
+       SET status = 'approved', approved_by = $1, resolved_at = NOW()
+       WHERE id = $2
+       RETURNING *`,
+      [req.user.user_id, requisition.id]
+    );
+
+    await client.query('COMMIT');
+    return res.status(200).json({ requisition: updatedRows[0] });
+  } catch (err) {
+    if (client) {
+      try {
+        await client.query('ROLLBACK');
+      } catch (_) {
+        // Ignore rollback failure
+      }
+    }
+    return handlePgError(err, res, 'Resolve requisition error');
+  } finally {
+    if (client) {
+      client.release();
+    }
+  }
+}
+
+/**
+ * POST /api/inventory/requisitions/:id/consume
+ * Marks an approved requisition as consumed and increments technician_field_stock.consumed_qty.
+ */
+async function consumeRequisition(req, res) {
+  let client;
+  try {
+    client = await pool.connect();
+    await client.query('BEGIN');
+
+    const { rows: reqRows } = await client.query(
+      'SELECT * FROM part_requisitions WHERE id = $1 FOR UPDATE',
+      [req.params.id]
+    );
+    if (reqRows.length === 0) {
+      const notFoundErr = new Error('Requisition not found');
+      notFoundErr.statusCode = 404;
+      throw notFoundErr;
+    }
+
+    const requisition = reqRows[0];
+    if (requisition.technician_id !== req.user.user_id) {
+      const forbiddenErr = new Error('Forbidden: you do not own this requisition');
+      forbiddenErr.statusCode = 403;
+      throw forbiddenErr;
+    }
+
+    if (requisition.status !== 'approved') {
+      const badStateErr = new Error('Only approved requisitions can be consumed');
+      badStateErr.statusCode = 400;
+      throw badStateErr;
+    }
+
+    const { rows: updatedRows } = await client.query(
+      `UPDATE part_requisitions
+       SET status = 'consumed', consumed_at = NOW()
+       WHERE id = $1 AND status = 'approved'
+       RETURNING *`,
+      [requisition.id]
+    );
+
+    await client.query(
+      `UPDATE technician_field_stock
+       SET consumed_qty = consumed_qty + $1,
+           updated_at = NOW()
+       WHERE technician_id = $2 AND part_id = $3`,
+      [requisition.quantity, requisition.technician_id, requisition.part_id]
+    );
+
+    await client.query('COMMIT');
+    return res.status(200).json({ requisition: updatedRows[0] });
+  } catch (err) {
+    if (client) {
+      try {
+        await client.query('ROLLBACK');
+      } catch (_) {
+        // Ignore rollback failure
+      }
+    }
+    return handlePgError(err, res, 'Consume requisition error');
+  } finally {
+    if (client) {
+      client.release();
+    }
+  }
+}
+
+/**
+ * GET /api/inventory/field-stock
+ * Returns the authenticated technician's field stock joined with parts_inventory.
+ */
+async function getFieldStock(req, res) {
+  try {
+    const { rows } = await pool.query(
+      `SELECT
+         tfs.technician_id,
+         tfs.part_id,
+         pi.sku,
+         pi.name AS part_name,
+         pi.unit_price,
+         tfs.assigned_qty,
+         tfs.consumed_qty,
+         (tfs.assigned_qty - tfs.consumed_qty) AS available_qty,
+         tfs.updated_at
+       FROM technician_field_stock tfs
+       JOIN parts_inventory pi ON pi.id = tfs.part_id
+       WHERE tfs.technician_id = $1
+       ORDER BY pi.name ASC`,
+      [req.user.user_id]
+    );
+
+    return res.status(200).json({ field_stock: rows });
+  } catch (err) {
+    return handlePgError(err, res, 'Get field stock error');
   }
 }
 
@@ -374,7 +491,9 @@ module.exports = {
   listParts,
   createPart,
   updatePart,
-  listPartnerShops,
-  createPartnerShop,
-  verifyPartnerShopVoucher,
+  listRequisitions,
+  createRequisition,
+  resolveRequisition,
+  consumeRequisition,
+  getFieldStock,
 };

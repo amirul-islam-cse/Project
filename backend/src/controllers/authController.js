@@ -7,16 +7,17 @@ const SALT_ROUNDS = 10;
 const PUBLIC_ROLES = ['customer', 'technician'];
 
 function signToken(user) {
-  return jwt.sign({ user_id: user.user_id, role: user.role }, JWT_SECRET, {
+  return jwt.sign({ user_id: user.id, role: user.role }, JWT_SECRET, {
     expiresIn: '7d',
   });
 }
 
 function formatUserResponse(user) {
   return {
-    user_id: user.user_id,
+    id: user.id,
     full_name: user.full_name,
     email: user.email,
+    phone: user.phone,
     role: user.role,
   };
 }
@@ -33,9 +34,6 @@ async function register(req, res) {
       phone,
       password,
       role = 'customer',
-      operating_area,
-      skills = [],
-      nid_number = null,
     } = req.body || {};
 
     if (!PUBLIC_ROLES.includes(role)) {
@@ -59,20 +57,13 @@ async function register(req, res) {
       });
     }
 
-    if (role === 'technician' && (typeof operating_area !== 'string' || !operating_area.trim())) {
-      return res.status(400).json({
-        error: 'operating_area is required for technician registration',
-      });
-    }
-
     const normalizedEmail = email.trim().toLowerCase();
-    const normalizedSkills = Array.isArray(skills) ? skills : [];
     const passwordHash = await bcrypt.hash(password, SALT_ROUNDS);
 
     const insertUserSql = `
       INSERT INTO users (full_name, email, phone, password_hash, role)
       VALUES ($1, $2, $3, $4, $5)
-      RETURNING user_id, full_name, email, role
+      RETURNING id, full_name, email, phone, role
     `;
     const userParams = [full_name.trim(), normalizedEmail, phone.trim(), passwordHash, role];
 
@@ -86,15 +77,10 @@ async function register(req, res) {
         createdUser = userResult.rows[0];
 
         const insertTechSql = `
-          INSERT INTO technician_profiles (tech_id, operating_area, skills, nid_number, is_verified)
-          VALUES ($1, $2, $3::jsonb, $4, false)
+          INSERT INTO technician_profiles (technician_id, verification_status)
+          VALUES ($1, 'pending')
         `;
-        await client.query(insertTechSql, [
-          createdUser.user_id,
-          operating_area.trim(),
-          JSON.stringify(normalizedSkills),
-          nid_number,
-        ]);
+        await client.query(insertTechSql, [createdUser.id]);
 
         await client.query('COMMIT');
       } catch (txErr) {
@@ -138,7 +124,7 @@ async function login(req, res) {
 
     const normalizedEmail = email.trim().toLowerCase();
     const result = await pool.query(
-      'SELECT user_id, full_name, email, password_hash, role, is_active FROM users WHERE email = $1',
+      'SELECT id, full_name, email, phone, password_hash, role, is_active FROM users WHERE email = $1',
       [normalizedEmail]
     );
 

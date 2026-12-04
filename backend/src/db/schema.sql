@@ -1,119 +1,144 @@
--- FixitNow PostgreSQL Schema (3NF + JSONB)
--- Aligned with docs/ARCHITECTURE.md Section 4
-
+-- FixitNow PostgreSQL Schema (Supervisor 10-Table 3NF Source of Truth)
 CREATE EXTENSION IF NOT EXISTS "pgcrypto";
 
-DO $$ BEGIN
-    CREATE TYPE user_role AS ENUM ('customer', 'technician', 'inventory_manager', 'admin');
-EXCEPTION
-    WHEN duplicate_object THEN NULL;
-END $$;
-
-DO $$ BEGIN
-    CREATE TYPE booking_status AS ENUM (
-        'assigned', 'emergency_reschedule', 'admin_queue', 'en_route',
-        'diagnosing', 'quote_sent', 'quote_approved', 'parts_pickup',
-        'repair_completed', 'paid', 'disputed', 'cancelled'
-    );
-EXCEPTION
-    WHEN duplicate_object THEN NULL;
-END $$;
-
-DO $$ BEGIN
-    CREATE TYPE payment_status AS ENUM ('unpaid', 'paid', 'refunded');
-EXCEPTION
-    WHEN duplicate_object THEN NULL;
-END $$;
-
+-- 1. USERS
 CREATE TABLE IF NOT EXISTS users (
-    user_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    full_name VARCHAR(100) NOT NULL,
-    email VARCHAR(150) UNIQUE NOT NULL,
-    phone VARCHAR(20) UNIQUE NOT NULL,
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    role VARCHAR(32) NOT NULL CHECK (role IN ('customer', 'technician', 'inventory_manager', 'admin')),
+    full_name VARCHAR(120) NOT NULL,
+    email VARCHAR(255) UNIQUE NOT NULL,
+    phone VARCHAR(32) UNIQUE NOT NULL,
     password_hash VARCHAR(255) NOT NULL,
-    role user_role NOT NULL DEFAULT 'customer',
-    is_active BOOLEAN DEFAULT TRUE,
-    created_at TIMESTAMPTZ DEFAULT NOW()
+    is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+-- 2. TECHNICIAN PROFILES
 CREATE TABLE IF NOT EXISTS technician_profiles (
-    tech_id UUID PRIMARY KEY REFERENCES users(user_id) ON DELETE CASCADE,
-    operating_area VARCHAR(100) NOT NULL,
-    skills JSONB NOT NULL DEFAULT '[]',
-    nid_number VARCHAR(30),
-    document_url TEXT,
-    is_verified BOOLEAN DEFAULT FALSE,
-    rating_avg NUMERIC(3,2) DEFAULT 5.00,
-    late_leave_count INT DEFAULT 0,
-    working_hours JSONB NOT NULL DEFAULT '{"days":["Sun","Mon","Tue","Wed","Thu"],"start":"10:00","end":"18:00"}',
-    emergency_leave JSONB NOT NULL DEFAULT '{"active": false, "start": null, "end": null, "reason": null}'
+    technician_id UUID PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    verification_status VARCHAR(24) NOT NULL DEFAULT 'pending' CHECK (verification_status IN ('pending', 'verified', 'rejected')),
+    verified_by UUID REFERENCES users(id),
+    verified_at TIMESTAMPTZ,
+    is_online BOOLEAN NOT NULL DEFAULT FALSE,
+    current_lat NUMERIC(9,6),
+    current_lng NUMERIC(9,6),
+    location_updated_at TIMESTAMPTZ,
+    rating_avg NUMERIC(3,2) NOT NULL DEFAULT 0.00,
+    rating_count INTEGER NOT NULL DEFAULT 0
 );
 
-CREATE TABLE IF NOT EXISTS inventory (
-    part_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    part_name VARCHAR(150) NOT NULL,
-    sku_code VARCHAR(50) UNIQUE NOT NULL,
-    category VARCHAR(50) NOT NULL,
-    brand VARCHAR(50) NOT NULL,
-    stock_quantity INT NOT NULL DEFAULT 0,
-    unit_price_standard NUMERIC(10,2) NOT NULL,
-    reorder_threshold INT DEFAULT 5,
-    is_active BOOLEAN DEFAULT TRUE,
-    updated_at TIMESTAMPTZ DEFAULT NOW()
+-- 3. SERVICE CATEGORIES
+CREATE TABLE IF NOT EXISTS service_categories (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    name VARCHAR(120) UNIQUE NOT NULL,
+    description TEXT,
+    base_price NUMERIC(10,2) NOT NULL,
+    estimated_duration_mins INTEGER NOT NULL,
+    is_active BOOLEAN NOT NULL DEFAULT TRUE
 );
 
-CREATE TABLE IF NOT EXISTS partner_shops (
-    shop_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    shop_name VARCHAR(150) NOT NULL,
-    area VARCHAR(100) NOT NULL,
-    location_address TEXT NOT NULL,
-    contact_phone VARCHAR(20) NOT NULL,
-    is_active BOOLEAN DEFAULT TRUE
-);
-
+-- 4. BOOKINGS
 CREATE TABLE IF NOT EXISTS bookings (
-    booking_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    customer_id UUID NOT NULL REFERENCES users(user_id),
-    tech_id UUID REFERENCES technician_profiles(tech_id),
-    service_type VARCHAR(100) NOT NULL,
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    booking_code VARCHAR(32) UNIQUE NOT NULL,
+    customer_id UUID NOT NULL REFERENCES users(id),
+    technician_id UUID REFERENCES technician_profiles(technician_id),
+    category_id UUID NOT NULL REFERENCES service_categories(id),
+    status VARCHAR(24) NOT NULL DEFAULT 'pending_dispatch',
     issue_description TEXT NOT NULL,
-    area VARCHAR(100) NOT NULL,
-    street_address TEXT NOT NULL,
-    landmark VARCHAR(150) NOT NULL,
-    scheduled_slot TIMESTAMPTZ NOT NULL,
-    status booking_status DEFAULT 'assigned',
-    completion_otp VARCHAR(4) NOT NULL,
-    otp_attempts INT DEFAULT 0,
-    quotation JSONB DEFAULT NULL,
-    quote_expires_at TIMESTAMPTZ DEFAULT NULL,
-    partner_shop_id UUID REFERENCES partner_shops(shop_id),
-    created_at TIMESTAMPTZ DEFAULT NOW()
+    service_address TEXT NOT NULL,
+    latitude NUMERIC(9,6),
+    longitude NUMERIC(9,6),
+    eta_minutes INTEGER,
+    assigned_at TIMESTAMPTZ,
+    started_at TIMESTAMPTZ,
+    completed_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE UNIQUE INDEX IF NOT EXISTS idx_bookings_unique_active_slot
-    ON bookings (tech_id, scheduled_slot)
-    WHERE tech_id IS NOT NULL
-      AND status NOT IN ('cancelled', 'emergency_reschedule', 'admin_queue', 'paid', 'disputed');
+-- 5. BOOKING STATUS HISTORY
+CREATE TABLE IF NOT EXISTS booking_status_history (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    booking_id UUID NOT NULL REFERENCES bookings(id) ON DELETE CASCADE,
+    from_status VARCHAR(24),
+    to_status VARCHAR(24) NOT NULL,
+    changed_by UUID REFERENCES users(id),
+    notes TEXT,
+    changed_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
 
+-- 6. PARTS INVENTORY
+CREATE TABLE IF NOT EXISTS parts_inventory (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    sku VARCHAR(64) UNIQUE NOT NULL,
+    name VARCHAR(160) NOT NULL,
+    unit_price NUMERIC(10,2) NOT NULL,
+    warehouse_stock_qty INTEGER NOT NULL DEFAULT 0,
+    reorder_threshold INTEGER NOT NULL DEFAULT 5,
+    updated_by UUID REFERENCES users(id),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- 7. PART REQUISITIONS
+CREATE TABLE IF NOT EXISTS part_requisitions (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    booking_id UUID NOT NULL REFERENCES bookings(id) ON DELETE CASCADE,
+    technician_id UUID NOT NULL REFERENCES technician_profiles(technician_id),
+    part_id UUID NOT NULL REFERENCES parts_inventory(id),
+    quantity INTEGER NOT NULL CHECK (quantity > 0),
+    status VARCHAR(24) NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected', 'consumed')),
+    approved_by UUID REFERENCES users(id),
+    requested_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    resolved_at TIMESTAMPTZ,
+    consumed_at TIMESTAMPTZ
+);
+
+-- 8. TECHNICIAN FIELD STOCK
+CREATE TABLE IF NOT EXISTS technician_field_stock (
+    technician_id UUID NOT NULL REFERENCES technician_profiles(technician_id) ON DELETE CASCADE,
+    part_id UUID NOT NULL REFERENCES parts_inventory(id) ON DELETE CASCADE,
+    assigned_qty INTEGER NOT NULL DEFAULT 0,
+    consumed_qty INTEGER NOT NULL DEFAULT 0,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (technician_id, part_id)
+);
+
+-- 9. INVOICES
 CREATE TABLE IF NOT EXISTS invoices (
-    invoice_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    booking_id UUID UNIQUE NOT NULL REFERENCES bookings(booking_id),
-    service_fee NUMERIC(10,2) NOT NULL,
-    procurement_fee NUMERIC(10,2) DEFAULT 0.00,
-    parts_total NUMERIC(10,2) DEFAULT 0.00,
-    platform_commission NUMERIC(10,2) NOT NULL,
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    booking_id UUID UNIQUE NOT NULL REFERENCES bookings(id) ON DELETE CASCADE,
+    labor_fee NUMERIC(10,2) NOT NULL,
+    parts_total NUMERIC(10,2) NOT NULL DEFAULT 0.00,
+    tax_amount NUMERIC(10,2) NOT NULL DEFAULT 0.00,
     total_amount NUMERIC(10,2) NOT NULL,
-    payment_status payment_status DEFAULT 'unpaid',
-    transaction_ref VARCHAR(100),
-    created_at TIMESTAMPTZ DEFAULT NOW()
+    payment_method VARCHAR(24) NOT NULL,
+    payment_status VARCHAR(24) NOT NULL DEFAULT 'unpaid' CHECK (payment_status IN ('unpaid', 'paid', 'refunded')),
+    payment_reference VARCHAR(128),
+    paid_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+-- 10. REVIEWS
 CREATE TABLE IF NOT EXISTS reviews (
-    review_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    booking_id UUID UNIQUE NOT NULL REFERENCES bookings(booking_id),
-    customer_id UUID NOT NULL REFERENCES users(user_id),
-    tech_id UUID NOT NULL REFERENCES technician_profiles(tech_id),
-    rating INT CHECK (rating >= 1 AND rating <= 5),
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    booking_id UUID UNIQUE NOT NULL REFERENCES bookings(id) ON DELETE CASCADE,
+    customer_id UUID NOT NULL REFERENCES users(id),
+    technician_id UUID NOT NULL REFERENCES technician_profiles(technician_id),
+    rating SMALLINT NOT NULL CHECK (rating >= 1 AND rating <= 5),
     comment TEXT,
-    created_at TIMESTAMPTZ DEFAULT NOW()
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- 11. DISPUTES
+CREATE TABLE IF NOT EXISTS disputes (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    booking_id UUID NOT NULL REFERENCES bookings(id) ON DELETE CASCADE,
+    raised_by UUID NOT NULL REFERENCES users(id),
+    resolved_by UUID REFERENCES users(id),
+    reason TEXT NOT NULL,
+    status VARCHAR(24) NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'under_review', 'resolved', 'rejected')),
+    resolution_notes TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    resolved_at TIMESTAMPTZ
 );
