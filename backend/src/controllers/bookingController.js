@@ -310,12 +310,12 @@ async function updateBookingStatus(req, res) {
 
     const { rows: updatedRows } = await client.query(
       `UPDATE bookings
-       SET status = $1,
+       SET status = $1::varchar,
            technician_id = COALESCE($2, technician_id),
            eta_minutes = COALESCE($3, eta_minutes),
-           assigned_at = CASE WHEN $1 = 'assigned' AND assigned_at IS NULL THEN NOW() ELSE assigned_at END,
-           started_at = CASE WHEN $1 = 'in_progress' AND started_at IS NULL THEN NOW() ELSE started_at END,
-           completed_at = CASE WHEN $1 = 'completed' AND completed_at IS NULL THEN NOW() ELSE completed_at END
+           assigned_at = CASE WHEN $1::varchar = 'assigned' AND assigned_at IS NULL THEN NOW() ELSE assigned_at END,
+           started_at = CASE WHEN $1::varchar = 'in_progress' AND started_at IS NULL THEN NOW() ELSE started_at END,
+           completed_at = CASE WHEN $1::varchar = 'completed' AND completed_at IS NULL THEN NOW() ELSE completed_at END
        WHERE id = $4 AND status = $5
        RETURNING *`,
       [targetStatus, nextTechId, eta_minutes ?? null, booking.id, booking.status]
