@@ -1,11 +1,14 @@
 export type UserRole = 'customer' | 'technician' | 'inventory_manager' | 'admin';
 
-export interface AuthUser {
-  user_id: string | number;
+export interface User {
+  id: string;
   full_name: string;
   email: string;
+  phone: string;
   role: UserRole;
 }
+
+export type AuthUser = User;
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000';
 const TOKEN_KEY = 'fixitnow_token';
@@ -31,18 +34,18 @@ export function getToken(): string | null {
   }
 }
 
-export function getUser(): AuthUser | null {
+export function getUser(): User | null {
   if (typeof window === 'undefined') return null;
   try {
     const raw = window.localStorage.getItem(USER_KEY);
     if (!raw) return null;
-    return JSON.parse(raw) as AuthUser;
+    return JSON.parse(raw) as User;
   } catch {
     return null;
   }
 }
 
-export function setAuth(token: string, user: AuthUser): void {
+export function setAuth(token: string, user: User): void {
   if (typeof window === 'undefined') return;
   window.localStorage.setItem(TOKEN_KEY, token);
   window.localStorage.setItem(USER_KEY, JSON.stringify(user));

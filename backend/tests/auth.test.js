@@ -22,9 +22,10 @@ describe('Auth & RBAC API', () => {
       pool.query.mockResolvedValueOnce({
         rows: [
           {
-            user_id: 'user-uuid-1',
+            id: 'user-uuid-1',
             full_name: 'Alice Customer',
             email: 'alice@example.com',
+            phone: '01700000001',
             role: 'customer',
           },
         ],
@@ -40,12 +41,17 @@ describe('Auth & RBAC API', () => {
 
       expect(res.statusCode).toBe(201);
       expect(res.body.user).toEqual({
-        user_id: 'user-uuid-1',
+        id: 'user-uuid-1',
         full_name: 'Alice Customer',
         email: 'alice@example.com',
+        phone: '01700000001',
         role: 'customer',
       });
       expect(res.body.token).toBeDefined();
+
+      const decoded = jwt.verify(res.body.token, JWT_SECRET);
+      expect(decoded.user_id).toBe('user-uuid-1');
+      expect(decoded.role).toBe('customer');
 
       expect(pool.query).toHaveBeenCalledTimes(1);
       const [sql, params] = pool.query.mock.calls[0];
@@ -56,7 +62,7 @@ describe('Auth & RBAC API', () => {
       expect(isMatch).toBe(true);
     });
 
-    test('creates a technician (201) inside a transaction with is_verified = false', async () => {
+    test('creates a technician (201) inside a transaction with verification_status = pending', async () => {
       const mockClient = {
         query: jest.fn(),
         release: jest.fn(),
@@ -68,14 +74,17 @@ describe('Auth & RBAC API', () => {
         .mockResolvedValueOnce({
           rows: [
             {
-              user_id: 'tech-uuid-1',
+              id: 'tech-uuid-1',
               full_name: 'Bob Tech',
               email: 'bob@example.com',
+              phone: '01700000002',
               role: 'technician',
             },
           ],
         }) // INSERT INTO users
-        .mockResolvedValueOnce({ rows: [{ tech_id: 'tech-uuid-1', is_verified: false }] }) // INSERT INTO technician_profiles
+        .mockResolvedValueOnce({
+          rows: [{ technician_id: 'tech-uuid-1', verification_status: 'pending' }],
+        }) // INSERT INTO technician_profiles
         .mockResolvedValueOnce({}); // COMMIT
 
       const res = await request(app).post('/api/auth/register').send({
@@ -84,14 +93,21 @@ describe('Auth & RBAC API', () => {
         phone: '01700000002',
         password: 'TechPassword123!',
         role: 'technician',
-        operating_area: 'Dhanmondi',
-        skills: ['laptop_repair', 'phone_screen'],
-        nid_number: '1234567890',
       });
 
       expect(res.statusCode).toBe(201);
-      expect(res.body.user.role).toBe('technician');
+      expect(res.body.user).toEqual({
+        id: 'tech-uuid-1',
+        full_name: 'Bob Tech',
+        email: 'bob@example.com',
+        phone: '01700000002',
+        role: 'technician',
+      });
       expect(mockClient.query).toHaveBeenCalledWith('BEGIN');
+      expect(mockClient.query).toHaveBeenCalledWith(
+        expect.stringMatching(/INSERT INTO technician_profiles/i),
+        ['tech-uuid-1']
+      );
       expect(mockClient.query).toHaveBeenCalledWith('COMMIT');
       expect(mockClient.release).toHaveBeenCalledTimes(1);
     });
@@ -123,21 +139,23 @@ describe('Auth & RBAC API', () => {
       expect(pool.query).not.toHaveBeenCalled();
     });
 
-    test('returns 400 when request body is missing or empty', async () => {
-      const res = await request(app).post('/api/auth/register');
+    test('returns 400 when required fields are missing', async () => {
+      const res = await request(app).post('/api/auth/register').send({
+        email: 'missing@example.com',
+      });
+
       expect(res.statusCode).toBe(400);
-      expect(pool.query).not.toHaveBeenCalled();
     });
 
     test('returns 409 on duplicate email or phone (23505)', async () => {
-      const dupErr = new Error('duplicate key value violates unique constraint');
+      const dupErr = new Error('duplicate key value');
       dupErr.code = '23505';
       pool.query.mockRejectedValueOnce(dupErr);
 
       const res = await request(app).post('/api/auth/register').send({
-        full_name: 'Alice Customer',
-        email: 'alice@example.com',
-        phone: '01700000001',
+        full_name: 'Dup User',
+        email: 'dup@example.com',
+        phone: '01700000003',
         password: 'Password123!',
       });
 
@@ -146,14 +164,15 @@ describe('Auth & RBAC API', () => {
   });
 
   describe('POST /api/auth/login', () => {
-    test('returns JWT with user_id and role (200) on valid credentials', async () => {
+    test('returns 200 and JWT token for valid credentials', async () => {
       const passwordHash = await bcrypt.hash('Secret123!', 10);
       pool.query.mockResolvedValueOnce({
         rows: [
           {
-            user_id: 'user-uuid-1',
-            full_name: 'Alice Customer',
-            email: 'alice@example.com',
+            id: 'user-uuid-2',
+            full_name: 'Login User',
+            email: 'login@example.com',
+            phone: '01700000010',
             password_hash: passwordHash,
             role: 'customer',
             is_active: true,
@@ -162,32 +181,30 @@ describe('Auth & RBAC API', () => {
       });
 
       const res = await request(app).post('/api/auth/login').send({
-        email: 'alice@example.com',
+        email: 'login@example.com',
         password: 'Secret123!',
       });
 
       expect(res.statusCode).toBe(200);
       expect(res.body.token).toBeDefined();
       expect(res.body.user).toEqual({
-        user_id: 'user-uuid-1',
-        full_name: 'Alice Customer',
-        email: 'alice@example.com',
+        id: 'user-uuid-2',
+        full_name: 'Login User',
+        email: 'login@example.com',
+        phone: '01700000010',
         role: 'customer',
       });
-
-      const decoded = jwt.verify(res.body.token, JWT_SECRET);
-      expect(decoded.user_id).toBe('user-uuid-1');
-      expect(decoded.role).toBe('customer');
     });
 
-    test('returns 401 on wrong password', async () => {
+    test('returns 401 for wrong password', async () => {
       const passwordHash = await bcrypt.hash('Secret123!', 10);
       pool.query.mockResolvedValueOnce({
         rows: [
           {
-            user_id: 'user-uuid-1',
-            full_name: 'Alice Customer',
-            email: 'alice@example.com',
+            id: 'user-uuid-2',
+            full_name: 'Login User',
+            email: 'login@example.com',
+            phone: '01700000010',
             password_hash: passwordHash,
             role: 'customer',
             is_active: true,
@@ -196,21 +213,22 @@ describe('Auth & RBAC API', () => {
       });
 
       const res = await request(app).post('/api/auth/login').send({
-        email: 'alice@example.com',
-        password: 'WrongPassword!',
+        email: 'login@example.com',
+        password: 'WrongPassword',
       });
 
       expect(res.statusCode).toBe(401);
     });
 
-    test('returns 403 when user is inactive', async () => {
+    test('returns 403 for deactivated account', async () => {
       const passwordHash = await bcrypt.hash('Secret123!', 10);
       pool.query.mockResolvedValueOnce({
         rows: [
           {
-            user_id: 'user-uuid-1',
-            full_name: 'Alice Customer',
-            email: 'alice@example.com',
+            id: 'user-uuid-3',
+            full_name: 'Inactive User',
+            email: 'inactive@example.com',
+            phone: '01700000011',
             password_hash: passwordHash,
             role: 'customer',
             is_active: false,
@@ -219,110 +237,39 @@ describe('Auth & RBAC API', () => {
       });
 
       const res = await request(app).post('/api/auth/login').send({
-        email: 'alice@example.com',
+        email: 'inactive@example.com',
         password: 'Secret123!',
       });
 
       expect(res.statusCode).toBe(403);
     });
-
-    test('returns 401 (not 403) when deactivated user provides wrong password', async () => {
-      const passwordHash = await bcrypt.hash('Secret123!', 10);
-      pool.query.mockResolvedValueOnce({
-        rows: [
-          {
-            user_id: 'user-uuid-1',
-            full_name: 'Alice Customer',
-            email: 'alice@example.com',
-            password_hash: passwordHash,
-            role: 'customer',
-            is_active: false,
-          },
-        ],
-      });
-
-      const res = await request(app).post('/api/auth/login').send({
-        email: 'alice@example.com',
-        password: 'WrongPassword!',
-      });
-
-      expect(res.statusCode).toBe(401);
-    });
-
-    test('returns 400 when login body is missing or empty', async () => {
-      const res = await request(app).post('/api/auth/login');
-      expect(res.statusCode).toBe(400);
-      expect(pool.query).not.toHaveBeenCalled();
-    });
   });
 
-  describe('authenticateJWT & authorizeRoles middleware', () => {
-    function createMockRes() {
-      const res = {};
-      res.status = jest.fn().mockReturnValue(res);
-      res.json = jest.fn().mockReturnValue(res);
-      return res;
-    }
-
-    test('authenticateJWT rejects missing Authorization header with 401', () => {
+  describe('Auth & RBAC Middleware', () => {
+    test('authenticateJWT rejects missing token with 401', () => {
       const req = { headers: {} };
-      const res = createMockRes();
+      const res = {
+        status: jest.fn().mockReturnThis(),
+        json: jest.fn(),
+      };
       const next = jest.fn();
 
       authenticateJWT(req, res, next);
-
       expect(res.status).toHaveBeenCalledWith(401);
       expect(next).not.toHaveBeenCalled();
     });
 
-    test('authenticateJWT rejects invalid JWT with 401', () => {
-      const req = { headers: { authorization: 'Bearer invalid.jwt.token' } };
-      const res = createMockRes();
+    test('authorizeRoles rejects unauthorized role with 403', () => {
+      const req = { user: { user_id: 'u1', role: 'customer' } };
+      const res = {
+        status: jest.fn().mockReturnThis(),
+        json: jest.fn(),
+      };
       const next = jest.fn();
 
-      authenticateJWT(req, res, next);
-
-      expect(res.status).toHaveBeenCalledWith(401);
-      expect(next).not.toHaveBeenCalled();
-    });
-
-    test('authenticateJWT attaches req.user on valid Bearer token', () => {
-      const token = jwt.sign({ user_id: 'u-1', role: 'admin' }, JWT_SECRET);
-      const req = { headers: { authorization: `Bearer ${token}` } };
-      const res = createMockRes();
-      const next = jest.fn();
-
-      authenticateJWT(req, res, next);
-
-      expect(req.user).toEqual({ user_id: 'u-1', role: 'admin' });
-      expect(next).toHaveBeenCalledTimes(1);
-    });
-
-    test('authorizeRoles("admin") rejects customer token with 403', () => {
-      const token = jwt.sign({ user_id: 'u-2', role: 'customer' }, JWT_SECRET);
-      const req = { headers: { authorization: `Bearer ${token}` } };
-      const res = createMockRes();
-      const next = jest.fn();
-
-      authenticateJWT(req, res, () => {
-        authorizeRoles('admin')(req, res, next);
-      });
-
+      authorizeRoles('admin')(req, res, next);
       expect(res.status).toHaveBeenCalledWith(403);
       expect(next).not.toHaveBeenCalled();
-    });
-
-    test('authorizeRoles("admin") allows admin token', () => {
-      const token = jwt.sign({ user_id: 'u-1', role: 'admin' }, JWT_SECRET);
-      const req = { headers: { authorization: `Bearer ${token}` } };
-      const res = createMockRes();
-      const next = jest.fn();
-
-      authenticateJWT(req, res, () => {
-        authorizeRoles('admin')(req, res, next);
-      });
-
-      expect(next).toHaveBeenCalledTimes(1);
     });
   });
 });

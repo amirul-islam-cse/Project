@@ -1,43 +1,35 @@
 const pool = require('../config/db');
-const {
-  DAY_NAMES,
-  parseTimeToMinutes,
-  updateWorkingHours,
-  setEmergencyLeave,
-} = require('../services/scheduleService');
+const { handlePgError } = require('../utils/errors');
 
 /**
  * GET /api/technicians
- * Lists verified and active technicians with optional area and service filters.
+ * Lists verified and active technicians with optional ?online=true filter.
  */
 async function listTechnicians(req, res) {
   try {
-    const { area, service } = req.query || {};
-    const conditions = ['tp.is_verified = true', 'u.is_active = true'];
+    const { online } = req.query || {};
+    const conditions = ["tp.verification_status = 'verified'", 'u.is_active = true'];
     const params = [];
 
-    if (typeof area === 'string' && area.trim()) {
-      params.push(area.trim());
-      conditions.push(`LOWER(tp.operating_area) = LOWER($${params.length})`);
-    }
-
-    if (typeof service === 'string' && service.trim()) {
-      params.push(JSON.stringify([service.trim()]));
-      conditions.push(`tp.skills @> $${params.length}::jsonb`);
+    if (online === 'true') {
+      conditions.push('tp.is_online = true');
+    } else if (online === 'false') {
+      conditions.push('tp.is_online = false');
     }
 
     const sql = `
       SELECT
-        tp.tech_id,
+        tp.technician_id,
         u.full_name,
-        tp.operating_area,
-        tp.skills,
-        tp.is_verified,
+        u.phone,
+        tp.verification_status,
+        tp.is_online,
+        tp.current_lat,
+        tp.current_lng,
         tp.rating_avg,
-        tp.working_hours,
-        tp.emergency_leave
+        tp.rating_count
       FROM technician_profiles tp
-      JOIN users u ON u.user_id = tp.tech_id
+      JOIN users u ON u.id = tp.technician_id
       WHERE ${conditions.join(' AND ')}
       ORDER BY tp.rating_avg DESC, u.full_name ASC
     `;
@@ -45,94 +37,99 @@ async function listTechnicians(req, res) {
     const { rows } = await pool.query(sql, params);
     return res.status(200).json({ technicians: rows });
   } catch (err) {
-    console.error('List technicians error:', err);
-    return res.status(500).json({ error: 'Internal server error' });
+    return handlePgError(err, res, 'List technicians error');
   }
 }
 
 /**
- * POST /api/technicians/schedule
- * Updates the authenticated technician's working_hours JSONB.
+ * PATCH /api/technicians/status
+ * Updates the authenticated technician's online status and live GPS coordinates.
  */
-async function updateSchedule(req, res) {
+async function updateTechnicianStatus(req, res) {
   try {
-    const { days, start, end } = req.body || {};
+    const { is_online, current_lat, current_lng } = req.body || {};
+    const updates = [];
+    const params = [];
 
-    if (!Array.isArray(days) || days.length === 0) {
-      return res.status(400).json({ error: 'days must be a non-empty array' });
+    if (is_online !== undefined) {
+      if (typeof is_online !== 'boolean') {
+        return res.status(400).json({ error: 'is_online must be a boolean' });
+      }
+      params.push(is_online);
+      updates.push(`is_online = $${params.length}`);
     }
 
-    const validDays = days.every((d) => typeof d === 'string' && DAY_NAMES.includes(d));
-    if (!validDays) {
-      return res.status(400).json({ error: 'days must contain valid day names (Sun-Sat)' });
+    if (current_lat !== undefined) {
+      if (
+        typeof current_lat !== 'number' ||
+        !Number.isFinite(current_lat) ||
+        current_lat < -90 ||
+        current_lat > 90
+      ) {
+        return res.status(400).json({ error: 'current_lat must be a valid latitude (-90 to 90)' });
+      }
+      params.push(current_lat);
+      updates.push(`current_lat = $${params.length}`);
     }
 
-    const startMin = parseTimeToMinutes(start);
-    const endMin = parseTimeToMinutes(end);
-    if (startMin === null || endMin === null || startMin >= endMin) {
-      return res.status(400).json({ error: 'start and end must be valid HH:MM times with start < end' });
+    if (current_lng !== undefined) {
+      if (
+        typeof current_lng !== 'number' ||
+        !Number.isFinite(current_lng) ||
+        current_lng < -180 ||
+        current_lng > 180
+      ) {
+        return res.status(400).json({ error: 'current_lng must be a valid longitude (-180 to 180)' });
+      }
+      params.push(current_lng);
+      updates.push(`current_lng = $${params.length}`);
     }
 
-    const updated = await updateWorkingHours(req.user.user_id, {
-      days,
-      start: start.trim(),
-      end: end.trim(),
-    });
+    if (updates.length === 0) {
+      return res.status(400).json({ error: 'At least one of is_online, current_lat, or current_lng is required' });
+    }
 
-    if (!updated) {
+    updates.push('location_updated_at = NOW()');
+    params.push(req.user.user_id);
+
+    const { rows } = await pool.query(
+      `UPDATE technician_profiles
+       SET ${updates.join(', ')}
+       WHERE technician_id = $${params.length}
+       RETURNING technician_id, verification_status, is_online, current_lat, current_lng, location_updated_at, rating_avg, rating_count`,
+      params
+    );
+
+    if (rows.length === 0) {
       return res.status(404).json({ error: 'Technician profile not found' });
     }
 
-    return res.status(200).json(updated);
+    return res.status(200).json({ technician: rows[0] });
   } catch (err) {
-    console.error('Update schedule error:', err);
-    return res.status(500).json({ error: 'Internal server error' });
+    return handlePgError(err, res, 'Update technician status error');
   }
 }
 
 /**
- * POST /api/technicians/emergency-leave
- * Sets emergency_leave window and transitions overlapping assigned bookings.
+ * GET /api/service-categories
+ * Lists all active service categories.
  */
-async function toggleEmergencyLeave(req, res) {
+async function listServiceCategories(req, res) {
   try {
-    const { active, start, end, reason } = req.body || {};
-
-    if (typeof active !== 'boolean') {
-      return res.status(400).json({ error: 'active must be a boolean' });
-    }
-
-    if (active) {
-      if (!start || !end) {
-        return res.status(400).json({ error: 'start and end are required when active is true' });
-      }
-      const startMs = new Date(start).getTime();
-      const endMs = new Date(end).getTime();
-      if (Number.isNaN(startMs) || Number.isNaN(endMs) || startMs > endMs) {
-        return res.status(400).json({ error: 'start and end must be valid timestamps with start <= end' });
-      }
-    }
-
-    const result = await setEmergencyLeave(req.user.user_id, {
-      active,
-      start,
-      end,
-      reason,
-    });
-
-    if (!result) {
-      return res.status(404).json({ error: 'Technician profile not found' });
-    }
-
-    return res.status(200).json(result);
+    const { rows } = await pool.query(
+      `SELECT id, name, description, base_price, estimated_duration_mins
+       FROM service_categories
+       WHERE is_active = true
+       ORDER BY name ASC`
+    );
+    return res.status(200).json({ service_categories: rows });
   } catch (err) {
-    console.error('Emergency leave error:', err);
-    return res.status(500).json({ error: 'Internal server error' });
+    return handlePgError(err, res, 'List service categories error');
   }
 }
 
 module.exports = {
   listTechnicians,
-  updateSchedule,
-  toggleEmergencyLeave,
+  updateTechnicianStatus,
+  listServiceCategories,
 };

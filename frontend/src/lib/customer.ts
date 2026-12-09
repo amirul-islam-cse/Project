@@ -1,111 +1,162 @@
-export interface WorkingHours {
-  days: string[];
-  start: string;
-  end: string;
-}
+export type VerificationStatus = 'pending' | 'verified' | 'rejected';
 
-export interface EmergencyLeave {
-  active: boolean;
-  start: string | null;
-  end: string | null;
-  reason: string | null;
-}
-
-export interface Technician {
-  tech_id: string;
+export interface TechnicianProfile {
+  technician_id: string;
   full_name: string;
-  operating_area: string;
-  skills: string[];
-  is_verified: boolean;
+  phone: string;
+  email?: string;
+  verification_status: VerificationStatus;
+  is_online: boolean;
+  current_lat: number | string | null;
+  current_lng: number | string | null;
+  location_updated_at?: string | null;
   rating_avg: number | string;
-  working_hours: WorkingHours | null;
-  emergency_leave: EmergencyLeave | null;
+  rating_count: number;
+  created_at?: string;
 }
 
-export interface QuotationPart {
+export interface ServiceCategory {
+  id: string;
+  name: string;
+  description: string | null;
+  base_price: number | string;
+  estimated_duration_mins: number;
+}
+
+export interface PartItem {
+  id: string;
+  sku: string;
+  name: string;
+  unit_price: number | string;
+  warehouse_stock_qty: number;
+  reorder_threshold: number;
+  updated_by?: string | null;
+  updated_at?: string;
+}
+
+export type RequisitionStatus = 'pending' | 'approved' | 'rejected' | 'consumed';
+
+export interface PartRequisition {
+  id: string;
+  booking_id: string;
+  technician_id: string;
   part_id: string;
   part_name: string;
-  brand: string;
-  unit_price_standard: number;
-  pickup_status?: string;
+  sku: string;
+  unit_price: number | string;
+  quantity: number;
+  status: RequisitionStatus;
+  approved_by?: string | null;
+  requested_at: string;
+  resolved_at: string | null;
+  consumed_at: string | null;
+  booking_code?: string;
+  booking_status?: string;
 }
 
-export interface Quotation {
-  service_fee: number;
-  procurement_fee: number;
-  parts_total: number;
-  total_amount: number;
-  approved: boolean;
-  parts: QuotationPart[];
+export interface FieldStockItem {
+  technician_id: string;
+  part_id: string;
+  sku: string;
+  part_name: string;
+  unit_price: number | string;
+  assigned_qty: number;
+  consumed_qty: number;
+  available_qty: number;
+  updated_at: string;
 }
 
 export type BookingStatus =
+  | 'pending_dispatch'
   | 'assigned'
   | 'en_route'
-  | 'diagnosing'
-  | 'quote_sent'
-  | 'quote_approved'
-  | 'parts_pickup'
-  | 'repair_completed'
+  | 'in_progress'
+  | 'completed'
   | 'paid'
-  | 'emergency_reschedule'
-  | 'admin_queue'
   | 'disputed'
   | 'cancelled';
 
-export interface Booking {
+export interface BookingStatusHistory {
+  id: string;
   booking_id: string;
-  customer_id: string;
-  tech_id: string | null;
-  service_type: string;
-  issue_description: string;
-  area: string;
-  street_address: string;
-  landmark: string;
-  scheduled_slot: string;
-  status: BookingStatus;
-  quotation: Quotation | null;
-  quote_expires_at: string | null;
-  completion_otp?: string;
-  otp_attempts?: number;
+  from_status: string | null;
+  to_status: string;
+  changed_by: string | null;
+  notes: string | null;
+  changed_at: string;
+}
+
+export interface Invoice {
+  id: string;
+  booking_id: string;
+  labor_fee: number | string;
+  parts_total: number | string;
+  tax_amount: number | string;
+  total_amount: number | string;
+  payment_method: string;
+  payment_status: 'unpaid' | 'paid' | 'refunded';
+  payment_reference: string | null;
+  paid_at: string | null;
   created_at: string;
 }
 
-export interface InventoryPart {
-  part_id: string;
-  part_name: string;
-  sku_code: string;
-  category: string;
-  brand: string;
-  stock_quantity: number;
-  unit_price_standard: number | string;
-  reorder_threshold: number;
-  is_active: boolean;
+export interface Review {
+  id: string;
+  booking_id: string;
+  customer_id: string;
+  technician_id: string;
+  rating: number;
+  comment: string | null;
+  created_at: string;
 }
 
-export const SERVICE_AREAS = ['Dhanmondi', 'Mirpur', 'Uttara', 'Banani'] as const;
+export type DisputeStatus = 'open' | 'under_review' | 'resolved' | 'rejected';
 
-export const SERVICE_TYPES = [
-  'Laptop Repair',
-  'Desktop Assembly',
-  'Router/Network',
-  'OS/Software',
-] as const;
+export interface Dispute {
+  id: string;
+  booking_id: string;
+  raised_by: string;
+  resolved_by: string | null;
+  reason: string;
+  status: DisputeStatus;
+  resolution_notes: string | null;
+  created_at: string;
+  resolved_at: string | null;
+  booking_code?: string;
+  booking_status?: string;
+  raised_by_name?: string;
+  raised_by_email?: string;
+}
 
-export const PART_CATEGORIES = [
-  'SSD',
-  'RAM',
-  'Battery',
-  'Screen',
-  'Keyboard',
-  'Charger',
-  'Fan',
-  'Network',
-  'Cooling',
-  'Display',
-] as const;
+export interface Booking {
+  id: string;
+  booking_code: string;
+  customer_id: string;
+  technician_id: string | null;
+  category_id: string;
+  status: BookingStatus;
+  issue_description: string;
+  service_address: string;
+  latitude: number | string | null;
+  longitude: number | string | null;
+  eta_minutes: number | null;
+  assigned_at: string | null;
+  started_at: string | null;
+  completed_at: string | null;
+  created_at: string;
+  category_name?: string;
+  base_price?: number | string;
+  customer_name?: string;
+  technician_name?: string | null;
+}
 
-const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
+export interface BookingDetail extends Booking {
+  status_history: BookingStatusHistory[];
+  requisitions: PartRequisition[];
+  invoice: Invoice | null;
+  review: Review | null;
+  disputes: Dispute[];
+}
 
 export function formatBDT(amount: number | string | null | undefined): string {
   const num = Number(amount ?? 0);
@@ -116,155 +167,76 @@ export function formatBDT(amount: number | string | null | undefined): string {
   })}`;
 }
 
-export function formatSlotDateTime(isoString: string): string {
+export function formatDateTime(isoString: string | null | undefined): string {
+  if (!isoString) return '—';
   const date = new Date(isoString);
   if (Number.isNaN(date.getTime())) return isoString;
   return date.toLocaleString('en-US', {
-    weekday: 'short',
     month: 'short',
     day: 'numeric',
+    year: 'numeric',
     hour: 'numeric',
     minute: '2-digit',
-    timeZone: 'UTC',
-  }) + ' UTC';
+  });
 }
 
-function parseMinutes(hhmm: string): number | null {
-  const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec((hhmm || '').trim());
-  if (!match) return null;
-  return Number(match[1]) * 60 + Number(match[2]);
-}
-
-function formatHourRange(startMinutes: number): string {
-  const formatOne = (mins: number) => {
-    const h24 = Math.floor(mins / 60) % 24;
-    const m = mins % 60;
-    const period = h24 >= 12 ? 'PM' : 'AM';
-    const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
-    return `${h12}:${String(m).padStart(2, '0')} ${period}`;
-  };
-  return `${formatOne(startMinutes)} – ${formatOne(startMinutes + 120)}`;
-}
-
-export interface GeneratedSlot {
-  iso: string;
-  label: string;
-  disabled: boolean;
-  reason?: string;
-}
-
-export function generateSlotsForDayOffset(
-  tech: Technician,
-  dayOffset: number,
-  nowMs: number = Date.now()
-): GeneratedSlot[] {
-  const hours = tech.working_hours;
-  if (!hours || !Array.isArray(hours.days) || hours.days.length === 0) {
-    return [];
-  }
-
-  const startMin = parseMinutes(hours.start);
-  const endMin = parseMinutes(hours.end);
-  if (startMin === null || endMin === null || startMin >= endMin) {
-    return [];
-  }
-
-  const now = new Date(nowMs);
-  const baseUtc = Date.UTC(
-    now.getUTCFullYear(),
-    now.getUTCMonth(),
-    now.getUTCDate() + dayOffset,
-    0,
-    0,
-    0,
-    0
-  );
-  const dayDate = new Date(baseUtc);
-  const dayName = DAY_NAMES[dayDate.getUTCDay()];
-  const worksOnDay = hours.days.includes(dayName);
-
-  const leave = tech.emergency_leave;
-  const leaveActive = Boolean(leave?.active && leave.start && leave.end);
-  const leaveStartMs = leaveActive && leave?.start ? new Date(leave.start).getTime() : NaN;
-  const leaveEndMs = leaveActive && leave?.end ? new Date(leave.end).getTime() : NaN;
-
-  const slots: GeneratedSlot[] = [];
-  for (let mins = startMin; mins + 120 <= endMin; mins += 120) {
-    const slotMs = baseUtc + mins * 60 * 1000;
-    const slotIso = new Date(slotMs).toISOString();
-    let disabled = false;
-    let reason: string | undefined;
-
-    if (!worksOnDay) {
-      disabled = true;
-      reason = 'Off day';
-    } else if (slotMs <= nowMs) {
-      disabled = true;
-      reason = 'Past';
-    } else if (
-      leaveActive &&
-      !Number.isNaN(leaveStartMs) &&
-      !Number.isNaN(leaveEndMs) &&
-      slotMs >= leaveStartMs &&
-      slotMs <= leaveEndMs
-    ) {
-      disabled = true;
-      reason = 'Emergency Leave';
-    }
-
-    slots.push({
-      iso: slotIso,
-      label: formatHourRange(mins),
-      disabled,
-      reason,
-    });
-  }
-
-  return slots;
-}
-
-export function getNextAvailableSlotLabel(tech: Technician): string | null {
-  const nowMs = Date.now();
-  for (let offset = 0; offset <= 2; offset += 1) {
-    const slots = generateSlotsForDayOffset(tech, offset, nowMs);
-    const firstOpen = slots.find((s) => !s.disabled);
-    if (firstOpen) {
-      const dayLabel = offset === 0 ? 'Today' : offset === 1 ? 'Tomorrow' : '+2 Days';
-      return `${dayLabel} ${firstOpen.label.split(' – ')[0]}`;
-    }
-  }
-  return null;
-}
-
-export function getStatusBadgeMeta(status: BookingStatus): {
+export function getStatusBadgeMeta(status: string): {
   label: string;
   className: string;
 } {
   switch (status) {
+    case 'pending_dispatch':
+      return { label: 'Pending Dispatch', className: 'border-amber-300 bg-amber-50 text-[#D97706]' };
     case 'assigned':
       return { label: 'Assigned', className: 'border-[#BFDBFE] bg-[#EFF6FF] text-[#1E40AF]' };
     case 'en_route':
       return { label: 'En Route', className: 'border-[#BFDBFE] bg-[#EFF6FF] text-[#1E40AF]' };
-    case 'diagnosing':
-      return { label: 'Diagnosing', className: 'border-[#BFDBFE] bg-[#EFF6FF] text-[#1E40AF]' };
-    case 'quote_sent':
-      return { label: 'Quote Sent', className: 'border-amber-300 bg-amber-50 text-[#D97706]' };
-    case 'quote_approved':
-      return { label: 'Quote Approved', className: 'border-green-200 bg-green-50 text-[#16A34A]' };
-    case 'parts_pickup':
-      return { label: 'Parts Pickup', className: 'border-[#BFDBFE] bg-[#EFF6FF] text-[#1E40AF]' };
-    case 'repair_completed':
-      return { label: 'Repair Completed', className: 'border-green-200 bg-green-50 text-[#16A34A]' };
+    case 'in_progress':
+      return { label: 'In Progress', className: 'border-amber-300 bg-amber-50 text-[#D97706]' };
+    case 'completed':
+      return { label: 'Completed', className: 'border-green-200 bg-green-50 text-[#16A34A]' };
     case 'paid':
       return { label: 'Paid', className: 'border-green-200 bg-green-50 text-[#16A34A]' };
-    case 'emergency_reschedule':
-      return { label: 'Emergency Reschedule', className: 'border-amber-300 bg-amber-50 text-[#D97706]' };
-    case 'admin_queue':
-      return { label: 'Admin Emergency Queue', className: 'border-amber-300 bg-amber-50 text-[#D97706]' };
     case 'disputed':
-      return { label: 'Disputed (Locked)', className: 'border-red-200 bg-red-50 text-[#DC2626]' };
+      return { label: 'Disputed', className: 'border-red-200 bg-red-50 text-[#DC2626]' };
     case 'cancelled':
       return { label: 'Cancelled', className: 'border-red-200 bg-red-50 text-[#DC2626]' };
+    default:
+      return { label: status, className: 'border-[#BFDBFE] bg-[#EFF6FF] text-[#1E3A8A]' };
+  }
+}
+
+export function getRequisitionBadgeMeta(status: RequisitionStatus | string): {
+  label: string;
+  className: string;
+} {
+  switch (status) {
+    case 'pending':
+      return { label: 'Pending', className: 'border-amber-300 bg-amber-50 text-[#D97706]' };
+    case 'approved':
+      return { label: 'Approved', className: 'border-[#BFDBFE] bg-[#EFF6FF] text-[#1E40AF]' };
+    case 'consumed':
+      return { label: 'Consumed', className: 'border-green-200 bg-green-50 text-[#16A34A]' };
+    case 'rejected':
+      return { label: 'Rejected', className: 'border-red-200 bg-red-50 text-[#DC2626]' };
+    default:
+      return { label: status, className: 'border-[#BFDBFE] bg-[#EFF6FF] text-[#1E3A8A]' };
+  }
+}
+
+export function getDisputeBadgeMeta(status: DisputeStatus | string): {
+  label: string;
+  className: string;
+} {
+  switch (status) {
+    case 'open':
+      return { label: 'Open', className: 'border-red-200 bg-red-50 text-[#DC2626]' };
+    case 'under_review':
+      return { label: 'Under Review', className: 'border-amber-300 bg-amber-50 text-[#D97706]' };
+    case 'resolved':
+      return { label: 'Resolved', className: 'border-green-200 bg-green-50 text-[#16A34A]' };
+    case 'rejected':
+      return { label: 'Rejected', className: 'border-[#BFDBFE] bg-[#EFF6FF] text-[#475569]' };
     default:
       return { label: status, className: 'border-[#BFDBFE] bg-[#EFF6FF] text-[#1E3A8A]' };
   }

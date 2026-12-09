@@ -1,54 +1,56 @@
-const fs = require('fs');
-const path = require('path');
 const bcrypt = require('bcrypt');
 
 const DEFAULT_SEED_PASSWORD = process.env.SEED_DEFAULT_PASSWORD || 'FixitNow@2026';
 
 const SEED_USERS = [
   {
-    user_id: '00000000-0000-4000-8000-000000000001',
+    id: '00000000-0000-4000-8000-000000000001',
     full_name: 'FixitNow Admin',
     email: 'admin@fixitnow.bd',
     phone: '+8801700000001',
     role: 'admin',
   },
   {
-    user_id: '00000000-0000-4000-8000-000000000002',
+    id: '00000000-0000-4000-8000-000000000002',
     full_name: 'Inventory Manager',
     email: 'inventory@fixitnow.bd',
     phone: '+8801700000002',
     role: 'inventory_manager',
   },
   {
-    user_id: '00000000-0000-4000-8000-000000000003',
+    id: '00000000-0000-4000-8000-000000000003',
     full_name: 'Tariqul Islam',
     email: 'tech.dhanmondi@fixitnow.bd',
     phone: '+8801700000003',
     role: 'technician',
     profile: {
-      operating_area: 'Dhanmondi',
-      skills: ['Laptop Repair', 'SSD Upgrade', 'Thermal Service'],
-      nid_number: '1995012345678',
-      document_url: 'https://example.com/docs/tech-dhanmondi-nid.pdf',
-      is_verified: true,
+      verification_status: 'verified',
+      verified_by: '00000000-0000-4000-8000-000000000001',
+      is_online: true,
+      current_lat: 23.7461,
+      current_lng: 90.3742,
+      rating_avg: 4.9,
+      rating_count: 14,
     },
   },
   {
-    user_id: '00000000-0000-4000-8000-000000000004',
+    id: '00000000-0000-4000-8000-000000000004',
     full_name: 'Mahmudul Hasan',
     email: 'tech.mirpur@fixitnow.bd',
     phone: '+8801700000004',
     role: 'technician',
     profile: {
-      operating_area: 'Mirpur',
-      skills: ['Desktop Repair', 'Display Replacement', 'Power Supply'],
-      nid_number: '1996098765432',
-      document_url: 'https://example.com/docs/tech-mirpur-nid.pdf',
-      is_verified: true,
+      verification_status: 'verified',
+      verified_by: '00000000-0000-4000-8000-000000000001',
+      is_online: true,
+      current_lat: 23.8069,
+      current_lng: 90.3687,
+      rating_avg: 4.8,
+      rating_count: 9,
     },
   },
   {
-    user_id: '00000000-0000-4000-8000-000000000005',
+    id: '00000000-0000-4000-8000-000000000005',
     full_name: 'Nusrat Jahan',
     email: 'customer@fixitnow.bd',
     phone: '+8801700000005',
@@ -56,158 +58,146 @@ const SEED_USERS = [
   },
 ];
 
-const SEED_INVENTORY = [
+const SEED_SERVICE_CATEGORIES = [
   {
-    part_name: 'Samsung 980 500GB NVMe SSD',
-    sku_code: 'SKU-SSD-500',
-    category: 'SSD',
-    brand: 'Samsung',
-    stock_quantity: 20,
-    unit_price_standard: 5200.0,
+    id: '10000000-0000-4000-8000-000000000001',
+    name: 'Laptop Screen & Display Repair',
+    description: 'Doorstep LCD/LED panel replacement and display cable diagnostics.',
+    base_price: 800,
+    estimated_duration_mins: 90,
+  },
+  {
+    id: '10000000-0000-4000-8000-000000000002',
+    name: 'SSD & RAM Upgrade',
+    description: 'NVMe/SATA SSD installation, RAM expansion, and OS migration.',
+    base_price: 500,
+    estimated_duration_mins: 60,
+  },
+  {
+    id: '10000000-0000-4000-8000-000000000003',
+    name: 'Custom PC Assembly & Thermal Service',
+    description: 'Full desktop build, cable management, and thermal paste repasting.',
+    base_price: 1200,
+    estimated_duration_mins: 120,
+  },
+  {
+    id: '10000000-0000-4000-8000-000000000004',
+    name: 'Router & Network Troubleshooting',
+    description: 'Wi-Fi router configuration, LAN cabling, and connectivity fixes.',
+    base_price: 400,
+    estimated_duration_mins: 45,
+  },
+];
+
+const SEED_PARTS_INVENTORY = [
+  {
+    id: '20000000-0000-4000-8000-000000000001',
+    sku: 'SSD-SAM-980-500',
+    name: 'Samsung 980 500GB NVMe SSD',
+    unit_price: 4500,
+    warehouse_stock_qty: 12,
+    reorder_threshold: 4,
+    updated_by: '00000000-0000-4000-8000-000000000002',
+  },
+  {
+    id: '20000000-0000-4000-8000-000000000002',
+    sku: 'SSD-KIN-NV2-250',
+    name: 'Kingston NV2 250GB NVMe SSD',
+    unit_price: 2600,
+    warehouse_stock_qty: 18,
     reorder_threshold: 5,
+    updated_by: '00000000-0000-4000-8000-000000000002',
   },
   {
-    part_name: 'Crucial 16GB DDR4 3200MHz RAM',
-    sku_code: 'SKU-RAM-16D4',
-    category: 'RAM',
-    brand: 'Crucial',
-    stock_quantity: 18,
-    unit_price_standard: 4100.0,
+    id: '20000000-0000-4000-8000-000000000003',
+    sku: 'RAM-CRU-D4-8G',
+    name: 'Crucial 8GB DDR4 3200MHz SODIMM',
+    unit_price: 2200,
+    warehouse_stock_qty: 20,
     reorder_threshold: 5,
+    updated_by: '00000000-0000-4000-8000-000000000002',
   },
   {
-    part_name: 'Dell Inspiron 15 4-Cell Battery',
-    sku_code: 'SKU-BAT-DEL15',
-    category: 'Battery',
-    brand: 'Dell',
-    stock_quantity: 10,
-    unit_price_standard: 3600.0,
-    reorder_threshold: 3,
-  },
-  {
-    part_name: 'Arctic MX-4 Thermal Paste 4g',
-    sku_code: 'SKU-THM-MX4',
-    category: 'Cooling',
-    brand: 'Arctic',
-    stock_quantity: 35,
-    unit_price_standard: 850.0,
+    id: '20000000-0000-4000-8000-000000000004',
+    sku: 'THM-ARC-MX4-4G',
+    name: 'Arctic MX-4 Thermal Paste (4g)',
+    unit_price: 650,
+    warehouse_stock_qty: 30,
     reorder_threshold: 8,
+    updated_by: '00000000-0000-4000-8000-000000000002',
   },
   {
-    part_name: '15.6" FHD IPS Laptop Display Panel',
-    sku_code: 'SKU-DSP-156FHD',
-    category: 'Display',
-    brand: 'BOE',
-    stock_quantity: 8,
-    unit_price_standard: 6800.0,
+    id: '20000000-0000-4000-8000-000000000005',
+    sku: 'LCD-156-FHD-IPS',
+    name: '15.6" FHD IPS Laptop Display Panel',
+    unit_price: 6800,
+    warehouse_stock_qty: 6,
     reorder_threshold: 2,
+    updated_by: '00000000-0000-4000-8000-000000000002',
   },
 ];
 
-const SEED_PARTNER_SHOPS = [
-  {
-    shop_id: '10000000-0000-4000-8000-000000000001',
-    shop_name: 'Star Tech Dhanmondi Partner Hub',
-    area: 'Dhanmondi',
-    location_address: 'House 12, Road 27, Dhanmondi, Dhaka 1209',
-    contact_phone: '+8801800000001',
-    is_active: true,
-  },
-  {
-    shop_id: '10000000-0000-4000-8000-000000000002',
-    shop_name: 'Ryans Mirpur-10 Hardware Desk',
-    area: 'Mirpur',
-    location_address: 'Plot 45, Mirpur Road, Section 10, Dhaka 1216',
-    contact_phone: '+8801800000002',
-    is_active: true,
-  },
-];
-
-/**
- * Applies schema.sql and idempotently seeds baseline FixitNow records.
- * @param {import('pg').Pool} pool
- * @returns {Promise<{users: number, technicians: number, inventory: number, partnerShops: number}>}
- */
-async function seedDatabase(pool) {
-  if (!pool || typeof pool.query !== 'function') {
-    throw new TypeError('A valid PostgreSQL pool with query() is required');
+async function seedDatabase(dbPool) {
+  if (!dbPool || typeof dbPool.query !== 'function') {
+    throw new Error('A valid pg Pool instance is required for seeding.');
   }
 
-  const schemaPath = path.join(__dirname, 'schema.sql');
-  const schemaSql = fs.readFileSync(schemaPath, 'utf8');
-  await pool.query(schemaSql);
-
   const passwordHash = await bcrypt.hash(DEFAULT_SEED_PASSWORD, 10);
-
   let technicianCount = 0;
 
   for (const user of SEED_USERS) {
-    const insertResult = await pool.query(
-      `INSERT INTO users (user_id, full_name, email, phone, password_hash, role)
+    await dbPool.query(
+      `INSERT INTO users (id, role, full_name, email, phone, password_hash)
        VALUES ($1, $2, $3, $4, $5, $6)
-       ON CONFLICT DO NOTHING
-       RETURNING user_id`,
-      [user.user_id, user.full_name, user.email, user.phone, passwordHash, user.role]
+       ON CONFLICT (email) DO NOTHING`,
+      [user.id, user.role, user.full_name, user.email, user.phone, passwordHash]
     );
 
-    if (user.profile) {
-      let techId = insertResult?.rows?.[0]?.user_id;
-      if (!techId) {
-        const existingUser = await pool.query(
-          'SELECT user_id FROM users WHERE email = $1',
-          [user.email]
-        );
-        techId = existingUser?.rows?.[0]?.user_id;
-      }
-
-      if (techId) {
-        await pool.query(
-          `INSERT INTO technician_profiles (tech_id, operating_area, skills, nid_number, document_url, is_verified)
-           VALUES ($1, $2, $3::jsonb, $4, $5, $6)
-           ON CONFLICT DO NOTHING`,
-          [
-            techId,
-            user.profile.operating_area,
-            JSON.stringify(user.profile.skills),
-            user.profile.nid_number,
-            user.profile.document_url,
-            user.profile.is_verified,
-          ]
-        );
-        technicianCount += 1;
-      }
+    if (user.role === 'technician' && user.profile) {
+      await dbPool.query(
+        `INSERT INTO technician_profiles (
+           technician_id, verification_status, verified_by, verified_at,
+           is_online, current_lat, current_lng, location_updated_at, rating_avg, rating_count
+         )
+         VALUES ($1, $2, $3, NOW(), $4, $5, $6, NOW(), $7, $8)
+         ON CONFLICT (technician_id) DO NOTHING`,
+        [
+          user.id,
+          user.profile.verification_status,
+          user.profile.verified_by,
+          user.profile.is_online,
+          user.profile.current_lat,
+          user.profile.current_lng,
+          user.profile.rating_avg,
+          user.profile.rating_count,
+        ]
+      );
+      technicianCount += 1;
     }
   }
 
-  for (const part of SEED_INVENTORY) {
-    await pool.query(
-      `INSERT INTO inventory (part_name, sku_code, category, brand, stock_quantity, unit_price_standard, reorder_threshold)
-       VALUES ($1, $2, $3, $4, $5, $6, $7)
-       ON CONFLICT DO NOTHING`,
-      [
-        part.part_name,
-        part.sku_code,
-        part.category,
-        part.brand,
-        part.stock_quantity,
-        part.unit_price_standard,
-        part.reorder_threshold,
-      ]
+  for (const cat of SEED_SERVICE_CATEGORIES) {
+    await dbPool.query(
+      `INSERT INTO service_categories (id, name, description, base_price, estimated_duration_mins)
+       VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT (name) DO NOTHING`,
+      [cat.id, cat.name, cat.description, cat.base_price, cat.estimated_duration_mins]
     );
   }
 
-  for (const shop of SEED_PARTNER_SHOPS) {
-    await pool.query(
-      `INSERT INTO partner_shops (shop_id, shop_name, area, location_address, contact_phone, is_active)
-       VALUES ($1, $2, $3, $4, $5, $6)
-       ON CONFLICT DO NOTHING`,
+  for (const part of SEED_PARTS_INVENTORY) {
+    await dbPool.query(
+      `INSERT INTO parts_inventory (id, sku, name, unit_price, warehouse_stock_qty, reorder_threshold, updated_by)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)
+       ON CONFLICT (sku) DO NOTHING`,
       [
-        shop.shop_id,
-        shop.shop_name,
-        shop.area,
-        shop.location_address,
-        shop.contact_phone,
-        shop.is_active,
+        part.id,
+        part.sku,
+        part.name,
+        part.unit_price,
+        part.warehouse_stock_qty,
+        part.reorder_threshold,
+        part.updated_by,
       ]
     );
   }
@@ -215,8 +205,8 @@ async function seedDatabase(pool) {
   return {
     users: SEED_USERS.length,
     technicians: technicianCount,
-    inventory: SEED_INVENTORY.length,
-    partnerShops: SEED_PARTNER_SHOPS.length,
+    serviceCategories: SEED_SERVICE_CATEGORIES.length,
+    partsInventory: SEED_PARTS_INVENTORY.length,
   };
 }
 
@@ -225,16 +215,17 @@ if (require.main === module) {
   seedDatabase(pool)
     .then((summary) => {
       console.log('Database seeded successfully:', summary);
+      return pool.end();
     })
     .catch((err) => {
       console.error('Database seed failed:', err);
-      process.exitCode = 1;
-    })
-    .finally(async () => {
-      if (typeof pool.end === 'function') {
-        await pool.end();
-      }
+      pool.end().finally(() => process.exit(1));
     });
 }
 
-module.exports = { seedDatabase };
+module.exports = {
+  seedDatabase,
+  SEED_USERS,
+  SEED_SERVICE_CATEGORIES,
+  SEED_PARTS_INVENTORY,
+};
