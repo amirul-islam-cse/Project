@@ -1,8 +1,9 @@
 'use client';
 
+import { useRouter } from 'next/navigation';
 import { FormEvent, useCallback, useEffect, useState } from 'react';
 import { AlertTriangle, Package, RefreshCw, Search } from 'lucide-react';
-import { apiFetch } from '@/lib/api';
+import { apiFetch, getToken } from '@/lib/api';
 import { formatBDT, PartItem } from '@/lib/customer';
 
 interface PartsResponse {
@@ -10,6 +11,8 @@ interface PartsResponse {
 }
 
 export default function CustomerPartsCatalogPage() {
+  const router = useRouter();
+  const [authChecked, setAuthChecked] = useState(false);
   const [parts, setParts] = useState<PartItem[]>([]);
   const [search, setSearch] = useState('');
   const [maxPrice, setMaxPrice] = useState('');
@@ -34,8 +37,17 @@ export default function CustomerPartsCatalogPage() {
   }, []);
 
   useEffect(() => {
+    if (!getToken()) {
+      router.replace('/login');
+      return;
+    }
+    setAuthChecked(true);
     loadParts('', '');
-  }, [loadParts]);
+  }, [loadParts, router]);
+
+  if (!authChecked) {
+    return null;
+  }
 
   const handleSearch = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();

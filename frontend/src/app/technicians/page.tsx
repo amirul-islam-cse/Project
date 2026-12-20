@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
 import {
   AlertTriangle,
@@ -14,7 +15,7 @@ import {
   WifiOff,
   Wrench,
 } from 'lucide-react';
-import { apiFetch } from '@/lib/api';
+import { apiFetch, getToken } from '@/lib/api';
 import { TechnicianProfile } from '@/lib/customer';
 
 interface TechniciansResponse {
@@ -22,6 +23,8 @@ interface TechniciansResponse {
 }
 
 export default function TechniciansPage() {
+  const router = useRouter();
+  const [authChecked, setAuthChecked] = useState(false);
   const [technicians, setTechnicians] = useState<TechnicianProfile[]>([]);
   const [onlineOnly, setOnlineOnly] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -42,8 +45,17 @@ export default function TechniciansPage() {
   }, [onlineOnly]);
 
   useEffect(() => {
+    if (!getToken()) {
+      router.replace('/login');
+      return;
+    }
+    setAuthChecked(true);
     fetchTechnicians();
-  }, [fetchTechnicians]);
+  }, [fetchTechnicians, router]);
+
+  if (!authChecked) {
+    return null;
+  }
 
   return (
     <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">

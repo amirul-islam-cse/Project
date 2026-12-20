@@ -20,7 +20,13 @@ describe('Technicians & Service Categories API', () => {
   });
 
   describe('GET /api/technicians', () => {
+    test('rejects unauthenticated callers with 401', async () => {
+      const res = await request(app).get('/api/technicians');
+      expect(res.statusCode).toBe(401);
+    });
+
     test('lists verified active technicians', async () => {
+      const token = makeToken('cust-1', 'customer');
       pool.query.mockResolvedValueOnce({
         rows: [
           {
@@ -37,7 +43,9 @@ describe('Technicians & Service Categories API', () => {
         ],
       });
 
-      const res = await request(app).get('/api/technicians');
+      const res = await request(app)
+        .get('/api/technicians')
+        .set('Authorization', `Bearer ${token}`);
 
       expect(res.statusCode).toBe(200);
       expect(res.body.technicians).toHaveLength(1);
@@ -47,9 +55,12 @@ describe('Technicians & Service Categories API', () => {
     });
 
     test('filters by ?online=true', async () => {
+      const token = makeToken('cust-1', 'customer');
       pool.query.mockResolvedValueOnce({ rows: [] });
 
-      const res = await request(app).get('/api/technicians?online=true');
+      const res = await request(app)
+        .get('/api/technicians?online=true')
+        .set('Authorization', `Bearer ${token}`);
 
       expect(res.statusCode).toBe(200);
       expect(pool.query.mock.calls[0][0]).toContain('tp.is_online = true');

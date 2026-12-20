@@ -7,7 +7,7 @@ const {
 
 const router = express.Router();
 
-router.get('/', listTechnicians);
+router.get('/', authenticateJWT, listTechnicians);
 router.patch('/status', authenticateJWT, authorizeRoles('technician'), updateTechnicianStatus);
 
 module.exports = router;

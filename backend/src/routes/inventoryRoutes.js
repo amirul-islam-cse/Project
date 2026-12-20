@@ -13,7 +13,7 @@ const {
 
 const router = express.Router();
 
-router.get('/parts', listParts);
+router.get('/parts', authenticateJWT, listParts);
 router.post('/parts', authenticateJWT, authorizeRoles('inventory_manager', 'admin'), createPart);
 router.put('/parts/:id', authenticateJWT, authorizeRoles('inventory_manager', 'admin'), updatePart);
 

@@ -51,10 +51,7 @@ function getLinksForRole(role: User['role'] | null): NavLink[] {
         { href: '/admin/disputes', label: 'Disputes' },
       ];
     default:
-      return [
-        { href: '/technicians', label: 'Technicians' },
-        { href: '/catalog/parts', label: 'Parts Catalog' },
-      ];
+      return [];
   }
 }
 

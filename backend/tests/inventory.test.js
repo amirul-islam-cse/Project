@@ -20,7 +20,13 @@ describe('Parts Inventory API', () => {
   });
 
   describe('GET /api/inventory/parts', () => {
+    test('rejects unauthenticated callers with 401', async () => {
+      const res = await request(app).get('/api/inventory/parts');
+      expect(res.statusCode).toBe(401);
+    });
+
     test('lists parts with optional search and maxPrice filters (200)', async () => {
+      const token = makeToken('cust-1', 'customer');
       pool.query.mockResolvedValueOnce({
         rows: [
           {
@@ -34,7 +40,9 @@ describe('Parts Inventory API', () => {
         ],
       });
 
-      const res = await request(app).get('/api/inventory/parts?search=Samsung&maxPrice=5000');
+      const res = await request(app)
+        .get('/api/inventory/parts?search=Samsung&maxPrice=5000')
+        .set('Authorization', `Bearer ${token}`);
 
       expect(res.statusCode).toBe(200);
       expect(res.body.parts).toHaveLength(1);
@@ -43,7 +51,10 @@ describe('Parts Inventory API', () => {
     });
 
     test('rejects negative maxPrice with 400', async () => {
-      const res = await request(app).get('/api/inventory/parts?maxPrice=-10');
+      const token = makeToken('cust-1', 'customer');
+      const res = await request(app)
+        .get('/api/inventory/parts?maxPrice=-10')
+        .set('Authorization', `Bearer ${token}`);
       expect(res.statusCode).toBe(400);
     });
   });
