@@ -2,8 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 
 export function middleware(request: NextRequest) {
   const isMaintenance =
-    process.env.MAINTENANCE_MODE === 'true' ||
-    process.env.NEXT_PUBLIC_MAINTENANCE_MODE === 'true';
+    process.env.MAINTENANCE_MODE !== 'false' &&
+    process.env.NEXT_PUBLIC_MAINTENANCE_MODE !== 'false';
 
   if (!isMaintenance) {
     return NextResponse.next();
